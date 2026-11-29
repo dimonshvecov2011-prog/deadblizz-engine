@@ -81,8 +81,8 @@ if(DEADBLIZZ_BUILD_CLIENT)
             volk::volk
             volk::volk_headers
             Vulkan::Headers
-        PRIVATE
             GPUOpen::VulkanMemoryAllocator
+        PRIVATE
             deadblizz_assets
             imgui::imgui
     )
