@@ -1,11 +1,11 @@
 # Deadblizz Engine
 
-Кроссплатформенный игровой движок на C++20. Клиент `deadblizz` использует SDL3 и Vulkan 1.3 с dynamic rendering и synchronization2; выделенный сервер `deadblizz_server` остаётся headless и использует ту же симуляцию с фиксированным шагом 60 Гц.
+Кроссплатформенный игровой движок на C++20. Клиент `deadblizz` использует SDL3 и Vulkan 1.3 с dynamic rendering и synchronization2: загружает glTF-сцену, текстуры и простое Lambert-освещение, рисует depth-tested геометрию и отладочное окно ImGui. Выделенный сервер `deadblizz_server` остаётся headless и использует общую симуляцию с фиксированным шагом 60 Гц.
 
 ## Требования
 
 - CMake 3.25 или новее и C++20-компилятор (MSVC, GCC или Clang)
-- Git и [vcpkg](https://github.com/microsoft/vcpkg) в manifest mode, закреплённый на revision ниже
+- Git и [vcpkg](https://github.com/microsoft/vcpkg) в manifest mode на закреплённой ниже ревизии
 - Для клиента — Vulkan 1.3-capable loader/driver; валидационные слои Khronos рекомендуются для Debug
 - Для компиляции GLSL — `glslc`; manifest устанавливает Windows-host tool через vcpkg `shaderc`, на Ubuntu используется системный пакет
 
@@ -17,9 +17,9 @@ Linux (Ubuntu):
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config glslc \
-  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
-  libxss-dev libxtst-dev libxkbcommon-dev
+sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config glslc bison libvulkan-dev \
+  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxrender-dev \
+  libwayland-dev libegl-dev libudev-dev libxss-dev libxtst-dev libxkbcommon-dev
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
 git -C "$HOME/vcpkg" checkout --detach ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
 "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
@@ -35,7 +35,7 @@ git -C "$env:USERPROFILE\vcpkg" checkout --detach ba33ef1a2fb3c6519e819cd767bb8f
 $env:VCPKG_ROOT = "$env:USERPROFILE\vcpkg"
 ```
 
-На Windows установите Visual Studio 2022 с компонентом **Desktop development with C++**. Клиентская vcpkg feature устанавливает SDL3 с Vulkan, Volk, Vulkan-Headers, VMA и host-инструмент `glslc` из shaderc. На Ubuntu кроме перечисленных выше build-зависимостей требуется Vulkan 1.3 loader/driver для запуска клиента.
+На Windows установите Visual Studio 2022 с компонентом **Desktop development with C++**. Vcpkg feature `assets` устанавливает fastgltf и stb_image для CPU-only загрузчика. Feature `client` добавляет SDL3 с поддержкой Vulkan, X11 и Wayland на Linux, Volk, Vulkan-Headers, VMA, Dear ImGui с SDL3/Vulkan bindings и host-инструмент `glslc` из shaderc. На Ubuntu кроме перечисленных build-зависимостей требуется Vulkan 1.3 loader/driver для запуска клиента.
 
 ## Сборка
 
@@ -51,21 +51,23 @@ cmake --preset release
 cmake --build --preset release
 ```
 
-Сборка клиента компилирует `shaders/triangle.vert` и `shaders/triangle.frag` в SPIR-V через `glslc` и копирует результат в папку `shaders/` рядом с исполняемым файлом.
+Оба пресета автоматически выбирают overlay-порт `cmake/vcpkg-overlays/imgui`: он собирает Vulkan backend Dear ImGui с Volk, как и renderer, чтобы избежать несовместимости Vulkan loader dispatch.
 
-Чтобы настроить и собрать только headless-сервер без SDL3, Vulkan или `glslc`, отключите client feature:
+Сборка клиента компилирует `shaders/scene.vert` и `shaders/scene.frag` в SPIR-V через `glslc`; shader files и `assets/` копируются рядом с исполняемым файлом. Пути ресурсов разрешаются от каталога executable, поэтому запуск не зависит от текущей рабочей директории.
+
+Чтобы настроить и собрать только headless-сервер без SDL3, Vulkan, ImGui, renderer и `glslc`, отключите client feature:
 
 ```sh
 cmake -S . -B build/server -DDEADBLIZZ_BUILD_CLIENT=OFF
 cmake --build build/server --target deadblizz_server
 ```
 
-`deadblizz_server` не создаёт окно и не линкуется с SDL3, Vulkan, platform или renderer; его можно запускать в Linux без графической сессии. Он пишет номер тика и `60 Hz` раз в секунду. Для остановки нажмите Ctrl+C.
+`deadblizz_server` не создаёт окно и не линкуется с SDL3, Vulkan, ImGui, platform или renderer; его можно запускать без графической сессии. Он пишет номер тика и `60 Hz` раз в секунду. Для остановки нажмите Ctrl+C.
 
 Linux:
 
 ```sh
-./build/debug/deadblizz          # клиент, окно 1280×720; закрытие — крестик или Esc
+./build/debug/deadblizz          # клиент, окно 1280×720
 ./build/debug/deadblizz_server   # headless-сервер
 ```
 
@@ -76,29 +78,36 @@ Windows (генератор Visual Studio):
 .\build\debug\Debug\deadblizz_server.exe
 ```
 
-Клиент использует FIFO presentation mode (vsync), логирует версию Vulkan, имя GPU, формат swapchain и FPS. В Debug validation layers включаются, если `VK_LAYER_KHRONOS_validation` доступен. Свёрнутое окно приостанавливает рендер и блокирует цикл ожиданием событий.
+Клиент использует FIFO presentation mode (vsync) и логирует версию Vulkan, имя GPU, формат swapchain и FPS. В Debug validation layers включаются, если `VK_LAYER_KHRONOS_validation` доступен. Свёрнутое окно приостанавливает рендер и ожидает события. Управление камерой: **W/A/S/D** перемещают точку, на которую она смотрит, по земле; **колесо мыши** меняет высоту. В отладочном окне ImGui отображаются FPS, время кадра, GPU, настройки камеры и направленного света; слайдеры меняют параметры на лету.
+
+## Тестовая сцена и лицензии
+
+`assets/m3_test_scene.gltf` — оригинальная процедурная сцена: текстурированная плоскость и несколько ящиков. Её геометрия, PNG-текстуры и генератор созданы для проекта; файлы выпущены под CC0-1.0. Источник и лицензия каждого ассета перечислены в [`assets/LICENSES.md`](assets/LICENSES.md). Сцену можно воспроизвести скриптом `python3 assets/generate_m3_test_scene.py` (Python standard library).
+
+Загрузчик M3 поддерживает статические glTF 2.0 сцены с треугольными примитивами, позициями, нормалями (или их вычислением), `TEXCOORD_0`, base-color factor и base-color текстурой. Skinning, morph targets/weights, animation, texture-coordinate set отличного от `TEXCOORD_0` и `KHR_texture_transform` пока не поддерживаются и явно приводят к ошибке загрузки.
 
 ## Структура
 
 ```text
 engine/core/          Логгер и таймер, без графических зависимостей
 engine/platform/      Клиентская платформа SDL3, окно и ввод
-engine/renderer/      Клиентский Vulkan context, swapchain и renderer
+engine/assets/        CPU-only glTF 2.0 loader и структуры mesh/image/material
+engine/renderer/      Клиентский Vulkan context, ресурсы, uploads и renderer
 engine/net/           Будущий сетевой транспорт (placeholder)
 engine/sim/           Общая симуляция и фиксированный тик
-engine/application.*  Клиентский цикл событий, симуляции и рендера
+engine/application.*  Клиентский цикл, камера и рендер
 game/client/          Приложение-клиент
 game/server/          Выделенный headless-сервер
 game/shared/          Общие правила и константы
-assets/               Ресурсы
-shaders/              GLSL-шейдеры клиентского triangle renderer
+assets/               Тестовая glTF-сцена и текстуры
+shaders/              GLSL-шейдеры scene renderer
 third_party/          Сторонние библиотеки (зависимости управляются vcpkg)
 docs/ARCHITECTURE.md  Ограничения зависимостей и схема архитектуры
 ```
 
 ## Архитектурное правило
 
-Код в `engine/core`, `engine/sim` и `game/shared` не включает заголовки SDL, Vulkan или ImGui. Сервер линкуется только с core, sim и game/shared. Подробности и направления зависимостей описаны в [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Код в `engine/core`, `engine/sim` и `game/shared` не включает заголовки SDL, Vulkan или ImGui. `engine/assets` не зависит от SDL/Vulkan/ImGui и загружает glTF/изображения в CPU-структуры; GPU-загрузка выполняется клиентским renderer. Сервер линкуется только с core, sim и game/shared. Подробности и направления зависимостей описаны в [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## CI и форматирование
 

@@ -379,6 +379,7 @@ bool VulkanContext::select_physical_device()
             physical_device_properties_ = properties;
             graphics_queue_family_ = graphics_family;
             present_queue_family_ = present_family;
+            sampler_anisotropy_supported_ = features.features.samplerAnisotropy == VK_TRUE;
         }
     }
 
@@ -418,10 +419,14 @@ bool VulkanContext::create_logical_device()
     enabled_features.dynamicRendering = VK_TRUE;
     enabled_features.synchronization2 = VK_TRUE;
 
+    VkPhysicalDeviceFeatures enabled_device_features{};
+    enabled_device_features.samplerAnisotropy = sampler_anisotropy_supported_ ? VK_TRUE : VK_FALSE;
+
     constexpr std::array device_extensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo create_info{};
     create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     create_info.pNext = &enabled_features;
+    create_info.pEnabledFeatures = &enabled_device_features;
     create_info.queueCreateInfoCount = static_cast<std::uint32_t>(queue_create_infos.size());
     create_info.pQueueCreateInfos = queue_create_infos.data();
     create_info.enabledExtensionCount = static_cast<std::uint32_t>(device_extensions.size());
@@ -432,6 +437,7 @@ bool VulkanContext::create_logical_device()
     {
         return false;
     }
+    sampler_anisotropy_enabled_ = enabled_device_features.samplerAnisotropy == VK_TRUE;
     volkLoadDevice(device_);
     vkGetDeviceQueue(device_, graphics_queue_family_, 0, &graphics_queue_);
     vkGetDeviceQueue(device_, present_queue_family_, 0, &present_queue_);
@@ -522,6 +528,8 @@ void VulkanContext::shutdown() noexcept
     graphics_queue_ = VK_NULL_HANDLE;
     present_queue_ = VK_NULL_HANDLE;
     device_name_.clear();
+    sampler_anisotropy_supported_ = false;
+    sampler_anisotropy_enabled_ = false;
     validation_enabled_ = false;
     debug_utils_enabled_ = false;
 }
@@ -572,6 +580,22 @@ std::uint32_t VulkanContext::graphics_queue_family() const noexcept
 std::uint32_t VulkanContext::present_queue_family() const noexcept
 {
     return present_queue_family_;
+}
+
+VmaAllocator_T* VulkanContext::allocator() const noexcept
+{
+    return allocator_;
+}
+
+bool VulkanContext::sampler_anisotropy_enabled() const noexcept
+{
+    return sampler_anisotropy_enabled_;
+}
+
+float VulkanContext::max_sampler_anisotropy() const noexcept
+{
+    return sampler_anisotropy_enabled_ ? physical_device_properties_.limits.maxSamplerAnisotropy
+                                       : 1.0F;
 }
 
 const std::string& VulkanContext::device_name() const noexcept

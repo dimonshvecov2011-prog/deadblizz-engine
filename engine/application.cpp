@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace db
 {
@@ -49,10 +50,12 @@ void Application::run()
     constexpr double max_frame_delta = 0.25;
     unsigned int frame_count = 0;
     double fps_elapsed = 0.0;
+    double fps = 0.0;
     platform::Event event;
     const auto handle_event = [this](const platform::Event& incoming)
     {
         input_.process_event(incoming);
+        renderer_.process_event(incoming.native);
         if (incoming.native.type == SDL_EVENT_QUIT ||
             incoming.native.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
             (incoming.native.type == SDL_EVENT_KEY_DOWN && incoming.native.key.key == SDLK_ESCAPE))
@@ -91,17 +94,17 @@ void Application::run()
             accumulator_ -= fixed_delta_time;
         }
 
-        render(accumulator_ / fixed_delta_time);
-
         ++frame_count;
         fps_elapsed += frame_delta;
         if (fps_elapsed >= 1.0)
         {
-            const double fps = static_cast<double>(frame_count) / fps_elapsed;
+            fps = static_cast<double>(frame_count) / fps_elapsed;
             SPDLOG_INFO("FPS: {:.1f}", fps);
             frame_count = 0;
             fps_elapsed = 0.0;
         }
+
+        render(accumulator_ / fixed_delta_time, frame_delta, fps);
     }
 }
 
@@ -129,10 +132,33 @@ void Application::update(double delta_time)
     simulation_.fixed_update(delta_time);
 }
 
-void Application::render(double alpha)
+void Application::render(double alpha, double frame_delta, double fps)
 {
     static_cast<void>(alpha);
-    if (renderer_.begin_frame())
+
+    constexpr float camera_speed = 5.0F;
+    constexpr float wheel_height_speed = 1.5F;
+    constexpr float inverse_sqrt_two = 0.70710678F;
+    const float forward_axis = static_cast<float>(input_.key_down(SDL_SCANCODE_S)) -
+                               static_cast<float>(input_.key_down(SDL_SCANCODE_W));
+    const float right_axis = static_cast<float>(input_.key_down(SDL_SCANCODE_D)) -
+                             static_cast<float>(input_.key_down(SDL_SCANCODE_A));
+    const float direction_scale =
+        forward_axis != 0.0F && right_axis != 0.0F ? inverse_sqrt_two : 1.0F;
+    const float yaw = frame_settings_.camera.yaw_radians;
+    const float movement = camera_speed * static_cast<float>(frame_delta) * direction_scale;
+    frame_settings_.camera.target[0] +=
+        (std::sin(yaw) * forward_axis + std::cos(yaw) * right_axis) * movement;
+    frame_settings_.camera.target[2] +=
+        (std::cos(yaw) * forward_axis - std::sin(yaw) * right_axis) * movement;
+
+    const float wheel_delta = input_.consume_mouse_wheel_y();
+    frame_settings_.camera.height =
+        std::clamp(frame_settings_.camera.height - wheel_delta * wheel_height_speed, 3.0F, 50.0F);
+    frame_settings_.fps = fps;
+    frame_settings_.frame_time_ms = frame_delta * 1000.0;
+
+    if (renderer_.begin_frame(frame_settings_))
     {
         renderer_.end_frame();
     }

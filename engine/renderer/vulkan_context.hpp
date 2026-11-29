@@ -31,6 +31,9 @@ class VulkanContext final
     [[nodiscard]] VkQueue present_queue() const noexcept;
     [[nodiscard]] std::uint32_t graphics_queue_family() const noexcept;
     [[nodiscard]] std::uint32_t present_queue_family() const noexcept;
+    [[nodiscard]] VmaAllocator_T* allocator() const noexcept;
+    [[nodiscard]] bool sampler_anisotropy_enabled() const noexcept;
+    [[nodiscard]] float max_sampler_anisotropy() const noexcept;
     [[nodiscard]] const std::string& device_name() const noexcept;
     [[nodiscard]] std::uint32_t api_version() const noexcept;
 
@@ -60,6 +63,8 @@ class VulkanContext final
     VkPhysicalDeviceProperties physical_device_properties_{};
     VmaAllocator_T* allocator_{nullptr};
     std::string device_name_;
+    bool sampler_anisotropy_supported_{false};
+    bool sampler_anisotropy_enabled_{false};
     bool validation_enabled_{false};
     bool debug_utils_enabled_{false};
 };
