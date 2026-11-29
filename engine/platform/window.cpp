@@ -23,7 +23,7 @@ bool Window::create(const char* title, int width, int height)
     }
     sdl_initialized_ = true;
 
-    window_ = SDL_CreateWindow(title, width, height, SDL_WINDOW_RESIZABLE);
+    window_ = SDL_CreateWindow(title, width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
     if (window_ == nullptr)
     {
         SPDLOG_ERROR("SDL_CreateWindow failed: {}", SDL_GetError());
@@ -68,9 +68,10 @@ bool Window::poll_event(Event& event)
         open_ = false;
         break;
     case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         width_ = event.native.window.data1;
         height_ = event.native.window.data2;
-        SPDLOG_INFO("Window resized to {} x {}", width_, height_);
+        SPDLOG_INFO("Window size changed to {} x {}", width_, height_);
         break;
     default:
         break;

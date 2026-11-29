@@ -3,6 +3,7 @@
 #include "core/timer.hpp"
 #include "platform/input.hpp"
 #include "platform/window.hpp"
+#include "renderer/renderer.hpp"
 #include "sim/simulation.hpp"
 
 namespace db
@@ -21,6 +22,7 @@ class Application
     void render(double alpha);
 
     platform::Window window_;
+    renderer::Renderer renderer_;
     platform::Input input_;
     core::Timer timer_;
     sim::Simulation simulation_;

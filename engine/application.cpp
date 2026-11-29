@@ -21,6 +21,12 @@ bool Application::init()
     {
         return false;
     }
+    if (!renderer_.initialize(window_.native_handle()))
+    {
+        renderer_.shutdown();
+        window_.destroy();
+        return false;
+    }
 
     timer_.reset();
     simulation_.reset();
@@ -44,18 +50,32 @@ void Application::run()
     unsigned int frame_count = 0;
     double fps_elapsed = 0.0;
     platform::Event event;
+    const auto handle_event = [this](const platform::Event& incoming)
+    {
+        input_.process_event(incoming);
+        if (incoming.native.type == SDL_EVENT_QUIT ||
+            incoming.native.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
+            (incoming.native.type == SDL_EVENT_KEY_DOWN && incoming.native.key.key == SDLK_ESCAPE))
+        {
+            running_ = false;
+        }
+    };
 
     while (running_ && window_.is_open())
     {
+        if (renderer_.is_suspended())
+        {
+            SDL_Event waited_event{};
+            if (SDL_WaitEventTimeout(&waited_event, 100))
+            {
+                const platform::Event incoming{waited_event};
+                handle_event(incoming);
+            }
+        }
+
         while (window_.poll_event(event))
         {
-            input_.process_event(event);
-            if (event.native.type == SDL_EVENT_QUIT ||
-                event.native.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
-                (event.native.type == SDL_EVENT_KEY_DOWN && event.native.key.key == SDLK_ESCAPE))
-            {
-                running_ = false;
-            }
+            handle_event(event);
         }
 
         if (!running_ || !window_.is_open())
@@ -82,8 +102,6 @@ void Application::run()
             frame_count = 0;
             fps_elapsed = 0.0;
         }
-
-        SDL_Delay(1);
     }
 }
 
@@ -95,6 +113,7 @@ void Application::shutdown() noexcept
     }
 
     running_ = false;
+    renderer_.shutdown();
     window_.destroy();
     shutdown_ = true;
     SPDLOG_INFO("Deadblizz Engine shutdown complete");
@@ -113,6 +132,9 @@ void Application::update(double delta_time)
 void Application::render(double alpha)
 {
     static_cast<void>(alpha);
-    // Rendering is intentionally a stub until the Vulkan milestone.
+    if (renderer_.begin_frame())
+    {
+        renderer_.end_frame();
+    }
 }
 } // namespace db
