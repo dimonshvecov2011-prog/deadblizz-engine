@@ -30,6 +30,7 @@ int main()
     using Clock = std::chrono::steady_clock;
     const auto tick_interval = std::chrono::duration_cast<Clock::duration>(
         std::chrono::duration<double>{db::sim::FIXED_DELTA_TIME});
+    constexpr unsigned int max_catch_up_ticks = 5;
     auto next_tick = Clock::now() + tick_interval;
 
     while (g_running != 0)
@@ -41,9 +42,11 @@ int main()
             continue;
         }
 
-        while (g_running != 0 && now >= next_tick)
+        unsigned int ticks_this_iteration = 0;
+        while (g_running != 0 && now >= next_tick && ticks_this_iteration < max_catch_up_ticks)
         {
             simulation.fixed_update(db::sim::FIXED_DELTA_TIME);
+            ++ticks_this_iteration;
             next_tick += tick_interval;
 
             if (simulation.tick_count() % db::sim::TICK_RATE == 0)
@@ -52,6 +55,13 @@ int main()
             }
 
             now = Clock::now();
+        }
+
+        if (g_running != 0 && now >= next_tick)
+        {
+            SPDLOG_WARN("Server tick backlog exceeded {} catch-up ticks; dropping accumulated time",
+                        max_catch_up_ticks);
+            next_tick = Clock::now() + tick_interval;
         }
     }
 

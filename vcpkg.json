@@ -1,6 +1,7 @@
 {
   "name": "deadblizz-engine",
   "version-string": "0.1.0",
+  "builtin-baseline": "ba33ef1a2fb3c6519e819cd767bb8fd1677f1323",
   "description": "A small cross-platform C++20 game engine skeleton",
   "dependencies": [
     {

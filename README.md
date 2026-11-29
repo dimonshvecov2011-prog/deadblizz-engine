@@ -19,6 +19,7 @@ Linux (Ubuntu):
 sudo apt-get update
 sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+git -C "$HOME/vcpkg" checkout --detach ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
 "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
 export VCPKG_ROOT="$HOME/vcpkg"
 ```
@@ -27,6 +28,7 @@ Windows PowerShell:
 
 ```powershell
 git clone https://github.com/microsoft/vcpkg.git "$env:USERPROFILE\vcpkg"
+git -C "$env:USERPROFILE\vcpkg" checkout --detach ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
 & "$env:USERPROFILE\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
 $env:VCPKG_ROOT = "$env:USERPROFILE\vcpkg"
 ```
@@ -81,8 +83,8 @@ engine/net/           Будущий сетевой транспорт (placehol
 engine/sim/           Общая симуляция и фиксированный тик
 engine/application.*  Клиентский цикл событий, симуляции и рендера
 game/client/          Приложение-клиент
- game/server/         Выделенный сервер
- game/shared/         Общие правила и константы
+game/server/          Выделенный сервер
+game/shared/          Общие правила и константы
 assets/               Ресурсы
 shaders/              Шейдеры
 third_party/          Сторонние библиотеки (зависимости управляются vcpkg)
