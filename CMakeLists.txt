@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 option(DEADBLIZZ_BUILD_CLIENT "Build the SDL3/Vulkan client" ON)
+list(APPEND VCPKG_MANIFEST_FEATURES assets)
 if(DEADBLIZZ_BUILD_CLIENT)
     list(APPEND VCPKG_MANIFEST_FEATURES client)
 endif()
@@ -18,8 +19,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(DEADBLIZZ_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 
 find_package(spdlog CONFIG REQUIRED)
+find_package(fastgltf CONFIG REQUIRED)
+find_package(Stb REQUIRED)
 if(DEADBLIZZ_BUILD_CLIENT)
     find_package(SDL3 CONFIG REQUIRED)
+    find_package(imgui CONFIG REQUIRED)
     find_package(volk CONFIG REQUIRED)
     find_package(VulkanHeaders CONFIG REQUIRED)
     find_package(VulkanMemoryAllocator CONFIG REQUIRED)
@@ -50,6 +54,11 @@ target_link_libraries(deadblizz_sim PUBLIC deadblizz_core)
 add_library(deadblizz_game_shared INTERFACE)
 target_include_directories(deadblizz_game_shared INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/game")
 
+add_library(deadblizz_assets STATIC engine/assets/gltf_loader.cpp)
+target_include_directories(deadblizz_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+target_include_directories(deadblizz_assets SYSTEM PRIVATE "${Stb_INCLUDE_DIR}")
+target_link_libraries(deadblizz_assets PRIVATE fastgltf::fastgltf)
+
 add_executable(deadblizz_server game/server/main.cpp)
 target_link_libraries(deadblizz_server PRIVATE deadblizz_core deadblizz_sim deadblizz_game_shared)
 
@@ -74,6 +83,8 @@ if(DEADBLIZZ_BUILD_CLIENT)
             Vulkan::Headers
         PRIVATE
             GPUOpen::VulkanMemoryAllocator
+            deadblizz_assets
+            imgui::imgui
     )
 
     add_library(deadblizz_engine STATIC
@@ -96,23 +107,23 @@ if(DEADBLIZZ_BUILD_CLIENT)
 
     set(_shader_source_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
     set(_shader_output_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
-    set(_vertex_spv "${_shader_output_dir}/triangle.vert.spv")
-    set(_fragment_spv "${_shader_output_dir}/triangle.frag.spv")
+    set(_vertex_spv "${_shader_output_dir}/scene.vert.spv")
+    set(_fragment_spv "${_shader_output_dir}/scene.frag.spv")
 
     add_custom_command(
         OUTPUT "${_vertex_spv}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_shader_output_dir}"
         COMMAND "${DEADBLIZZ_GLSLC_EXECUTABLE}"
-            "${_shader_source_dir}/triangle.vert" -o "${_vertex_spv}"
-        DEPENDS "${_shader_source_dir}/triangle.vert"
+            "${_shader_source_dir}/scene.vert" -o "${_vertex_spv}"
+        DEPENDS "${_shader_source_dir}/scene.vert"
         VERBATIM
     )
     add_custom_command(
         OUTPUT "${_fragment_spv}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_shader_output_dir}"
         COMMAND "${DEADBLIZZ_GLSLC_EXECUTABLE}"
-            "${_shader_source_dir}/triangle.frag" -o "${_fragment_spv}"
-        DEPENDS "${_shader_source_dir}/triangle.frag"
+            "${_shader_source_dir}/scene.frag" -o "${_fragment_spv}"
+        DEPENDS "${_shader_source_dir}/scene.frag"
         VERBATIM
     )
     add_custom_target(deadblizz_shaders DEPENDS "${_vertex_spv}" "${_fragment_spv}")
@@ -120,9 +131,11 @@ if(DEADBLIZZ_BUILD_CLIENT)
     add_custom_command(TARGET deadblizz POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:deadblizz>/shaders"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${_vertex_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/triangle.vert.spv"
+            "${_vertex_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/scene.vert.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "${_fragment_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/triangle.frag.spv"
+            "${_fragment_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/scene.frag.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:deadblizz>/assets"
         VERBATIM
     )
 endif()
@@ -143,6 +156,7 @@ endfunction()
 
 deadblizz_configure_warnings(deadblizz_core)
 deadblizz_configure_warnings(deadblizz_sim)
+deadblizz_configure_warnings(deadblizz_assets)
 deadblizz_configure_warnings(deadblizz_server)
 if(DEADBLIZZ_BUILD_CLIENT)
     deadblizz_configure_warnings(deadblizz_renderer)

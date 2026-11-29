@@ -7,6 +7,8 @@
 
 namespace db::renderer
 {
+class Image;
+
 class UploadContext final
 {
   public:
@@ -23,8 +25,14 @@ class UploadContext final
                        const void* data,
                        VkDeviceSize size,
                        VkBufferUsageFlags destination_usage);
+    bool upload_image(Image& destination,
+                      const void* rgba_data,
+                      VkDeviceSize byte_size,
+                      VkExtent2D extent,
+                      std::uint32_t mip_levels);
 
   private:
+    VkPhysicalDevice physical_device_{VK_NULL_HANDLE};
     VkDevice device_{VK_NULL_HANDLE};
     VkQueue queue_{VK_NULL_HANDLE};
     VmaAllocator allocator_{VK_NULL_HANDLE};

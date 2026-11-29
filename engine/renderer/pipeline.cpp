@@ -2,11 +2,9 @@
 
 #include "core/logger.hpp"
 
-#include <SDL3/SDL.h>
-
 #include <array>
+#include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -25,17 +23,8 @@ bool check_vk(VkResult result, const char* operation)
     return false;
 }
 
-bool read_shader(const char* file_name, std::vector<char>& bytes)
+bool read_shader(const std::filesystem::path& shader_path, std::vector<char>& bytes)
 {
-    const char* base_path = SDL_GetBasePath();
-    if (base_path == nullptr)
-    {
-        SPDLOG_ERROR("SDL_GetBasePath failed: {}", SDL_GetError());
-        return false;
-    }
-
-    const std::filesystem::path shader_path =
-        std::filesystem::path(base_path) / "shaders" / file_name;
     std::ifstream file(shader_path, std::ios::binary | std::ios::ate);
     if (!file)
     {
@@ -52,9 +41,10 @@ bool read_shader(const char* file_name, std::vector<char>& bytes)
 
     bytes.resize(static_cast<std::size_t>(size));
     file.seekg(0, std::ios::beg);
-    if (!file.read(bytes.data(), size))
+    if (!file.read(bytes.data(), size) || file.gcount() != size)
     {
         SPDLOG_ERROR("Could not read shader file {}", shader_path.string());
+        bytes.clear();
         return false;
     }
     return true;
@@ -82,38 +72,67 @@ Pipeline::~Pipeline()
     destroy();
 }
 
-bool Pipeline::initialize(VulkanContext& context, VkFormat color_format)
+bool Pipeline::initialize(VulkanContext& context,
+                          VkFormat color_format,
+                          VkFormat depth_format,
+                          const std::filesystem::path& shader_directory)
 {
     destroy();
-    if (context.device() == VK_NULL_HANDLE || color_format == VK_FORMAT_UNDEFINED)
+    if (context.device() == VK_NULL_HANDLE || color_format == VK_FORMAT_UNDEFINED ||
+        depth_format == VK_FORMAT_UNDEFINED)
     {
-        SPDLOG_ERROR("Cannot create a graphics pipeline without a device and color format");
+        SPDLOG_ERROR("Cannot create a graphics pipeline without a device and color/depth formats");
         return false;
     }
-    device_ = context.device();
+    if (!shader_directory.is_absolute())
+    {
+        SPDLOG_ERROR("Shader directory must be absolute: {}", shader_directory.string());
+        return false;
+    }
 
     std::vector<char> vertex_code;
     std::vector<char> fragment_code;
-    if (!read_shader("triangle.vert.spv", vertex_code) ||
-        !read_shader("triangle.frag.spv", fragment_code))
+    if (!read_shader(shader_directory / "scene.vert.spv", vertex_code) ||
+        !read_shader(shader_directory / "scene.frag.spv", fragment_code))
     {
-        destroy();
         return false;
     }
 
-    const VkShaderModule vertex_module = create_shader_module(device_, vertex_code);
-    const VkShaderModule fragment_module = create_shader_module(device_, fragment_code);
-    if (vertex_module == VK_NULL_HANDLE || fragment_module == VK_NULL_HANDLE)
+    const VkDevice device = context.device();
+    VkShaderModule vertex_module = VK_NULL_HANDLE;
+    VkShaderModule fragment_module = VK_NULL_HANDLE;
+    VkDescriptorSetLayout descriptor_set_layout = VK_NULL_HANDLE;
+    VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    const auto cleanup = [&]()
     {
         if (vertex_module != VK_NULL_HANDLE)
         {
-            vkDestroyShaderModule(device_, vertex_module, nullptr);
+            vkDestroyShaderModule(device, vertex_module, nullptr);
         }
         if (fragment_module != VK_NULL_HANDLE)
         {
-            vkDestroyShaderModule(device_, fragment_module, nullptr);
+            vkDestroyShaderModule(device, fragment_module, nullptr);
         }
-        destroy();
+        if (pipeline != VK_NULL_HANDLE)
+        {
+            vkDestroyPipeline(device, pipeline, nullptr);
+        }
+        if (pipeline_layout != VK_NULL_HANDLE)
+        {
+            vkDestroyPipelineLayout(device, pipeline_layout, nullptr);
+        }
+        if (descriptor_set_layout != VK_NULL_HANDLE)
+        {
+            vkDestroyDescriptorSetLayout(device, descriptor_set_layout, nullptr);
+        }
+    };
+
+    vertex_module = create_shader_module(device, vertex_code);
+    fragment_module = create_shader_module(device, fragment_code);
+    if (vertex_module == VK_NULL_HANDLE || fragment_module == VK_NULL_HANDLE)
+    {
+        cleanup();
         return false;
     }
 
@@ -133,8 +152,58 @@ bool Pipeline::initialize(VulkanContext& context, VkFormat color_format)
                                         "main",
                                         nullptr}};
 
+    const std::array descriptor_bindings{
+        VkDescriptorSetLayoutBinding{0,
+                                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                                     1,
+                                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                     nullptr},
+        VkDescriptorSetLayoutBinding{1,
+                                     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                     1,
+                                     VK_SHADER_STAGE_FRAGMENT_BIT,
+                                     nullptr}};
+    VkDescriptorSetLayoutCreateInfo descriptor_set_layout_info{};
+    descriptor_set_layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    descriptor_set_layout_info.bindingCount =
+        static_cast<std::uint32_t>(descriptor_bindings.size());
+    descriptor_set_layout_info.pBindings = descriptor_bindings.data();
+    if (!check_vk(vkCreateDescriptorSetLayout(
+                      device, &descriptor_set_layout_info, nullptr, &descriptor_set_layout),
+                  "vkCreateDescriptorSetLayout"))
+    {
+        cleanup();
+        return false;
+    }
+
+    constexpr VkPushConstantRange push_constant_range{
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
+    VkPipelineLayoutCreateInfo pipeline_layout_info{};
+    pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipeline_layout_info.setLayoutCount = 1;
+    pipeline_layout_info.pSetLayouts = &descriptor_set_layout;
+    pipeline_layout_info.pushConstantRangeCount = 1;
+    pipeline_layout_info.pPushConstantRanges = &push_constant_range;
+    if (!check_vk(vkCreatePipelineLayout(device, &pipeline_layout_info, nullptr, &pipeline_layout),
+                  "vkCreatePipelineLayout"))
+    {
+        cleanup();
+        return false;
+    }
+
+    constexpr VkVertexInputBindingDescription vertex_binding{0, 32, VK_VERTEX_INPUT_RATE_VERTEX};
+    constexpr std::array vertex_attributes{
+        VkVertexInputAttributeDescription{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+        VkVertexInputAttributeDescription{1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
+        VkVertexInputAttributeDescription{2, 0, VK_FORMAT_R32G32_SFLOAT, 24}};
     VkPipelineVertexInputStateCreateInfo vertex_input{};
     vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertex_input.vertexBindingDescriptionCount = 1;
+    vertex_input.pVertexBindingDescriptions = &vertex_binding;
+    vertex_input.vertexAttributeDescriptionCount =
+        static_cast<std::uint32_t>(vertex_attributes.size());
+    vertex_input.pVertexAttributeDescriptions = vertex_attributes.data();
+
     VkPipelineInputAssemblyStateCreateInfo input_assembly{};
     input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -155,6 +224,12 @@ bool Pipeline::initialize(VulkanContext& context, VkFormat color_format)
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
+    VkPipelineDepthStencilStateCreateInfo depth_stencil{};
+    depth_stencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth_stencil.depthTestEnable = VK_TRUE;
+    depth_stencil.depthWriteEnable = VK_TRUE;
+    depth_stencil.depthCompareOp = VK_COMPARE_OP_LESS;
+
     VkPipelineColorBlendAttachmentState color_blend_attachment{};
     color_blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                             VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -169,21 +244,11 @@ bool Pipeline::initialize(VulkanContext& context, VkFormat color_format)
     dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic_states.size());
     dynamic_state.pDynamicStates = dynamic_states.data();
 
-    VkPipelineLayoutCreateInfo layout_info{};
-    layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    if (!check_vk(vkCreatePipelineLayout(device_, &layout_info, nullptr, &layout_),
-                  "vkCreatePipelineLayout"))
-    {
-        vkDestroyShaderModule(device_, fragment_module, nullptr);
-        vkDestroyShaderModule(device_, vertex_module, nullptr);
-        destroy();
-        return false;
-    }
-
     VkPipelineRenderingCreateInfo rendering_info{};
     rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering_info.colorAttachmentCount = 1;
     rendering_info.pColorAttachmentFormats = &color_format;
+    rendering_info.depthAttachmentFormat = depth_format;
 
     VkGraphicsPipelineCreateInfo pipeline_info{};
     pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -195,21 +260,26 @@ bool Pipeline::initialize(VulkanContext& context, VkFormat color_format)
     pipeline_info.pViewportState = &viewport_state;
     pipeline_info.pRasterizationState = &rasterization;
     pipeline_info.pMultisampleState = &multisample;
+    pipeline_info.pDepthStencilState = &depth_stencil;
     pipeline_info.pColorBlendState = &color_blend;
     pipeline_info.pDynamicState = &dynamic_state;
-    pipeline_info.layout = layout_;
-
-    const bool pipeline_created = check_vk(
-        vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline_),
-        "vkCreateGraphicsPipelines");
-    vkDestroyShaderModule(device_, fragment_module, nullptr);
-    vkDestroyShaderModule(device_, vertex_module, nullptr);
-    if (!pipeline_created)
+    pipeline_info.layout = pipeline_layout;
+    if (!check_vk(vkCreateGraphicsPipelines(
+                      device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline),
+                  "vkCreateGraphicsPipelines"))
     {
-        destroy();
+        cleanup();
         return false;
     }
+
+    vkDestroyShaderModule(device, fragment_module, nullptr);
+    vkDestroyShaderModule(device, vertex_module, nullptr);
+    device_ = device;
+    pipeline_ = pipeline;
+    layout_ = pipeline_layout;
+    descriptor_set_layout_ = descriptor_set_layout;
     format_ = color_format;
+    depth_format_ = depth_format;
     return true;
 }
 
@@ -225,10 +295,16 @@ void Pipeline::destroy() noexcept
         {
             vkDestroyPipelineLayout(device_, layout_, nullptr);
         }
+        if (descriptor_set_layout_ != VK_NULL_HANDLE)
+        {
+            vkDestroyDescriptorSetLayout(device_, descriptor_set_layout_, nullptr);
+        }
     }
     pipeline_ = VK_NULL_HANDLE;
     layout_ = VK_NULL_HANDLE;
+    descriptor_set_layout_ = VK_NULL_HANDLE;
     format_ = VK_FORMAT_UNDEFINED;
+    depth_format_ = VK_FORMAT_UNDEFINED;
     device_ = VK_NULL_HANDLE;
 }
 
@@ -242,8 +318,18 @@ VkPipelineLayout Pipeline::layout() const noexcept
     return layout_;
 }
 
+VkDescriptorSetLayout Pipeline::descriptor_set_layout() const noexcept
+{
+    return descriptor_set_layout_;
+}
+
 VkFormat Pipeline::format() const noexcept
 {
     return format_;
+}
+
+VkFormat Pipeline::depth_format() const noexcept
+{
+    return depth_format_;
 }
 } // namespace db::renderer

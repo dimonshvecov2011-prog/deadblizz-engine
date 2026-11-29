@@ -7,13 +7,20 @@
     "spdlog"
   ],
   "features": {
+    "assets": {
+      "description": "CPU-only glTF 2.0 and image loading",
+      "dependencies": [
+        "fastgltf",
+        "stb"
+      ]
+    },
     "client": {
-      "description": "SDL3 windowing and Vulkan 1.3 renderer dependencies",
+      "description": "SDL3 windowing, Vulkan 1.3 rendering and Dear ImGui debug UI",
       "dependencies": [
         {
           "name": "sdl3",
           "default-features": false,
-          "features": ["vulkan", "x11"],
+          "features": ["vulkan", "x11", "wayland"],
           "platform": "linux"
         },
         {
@@ -25,6 +32,10 @@
         "volk",
         "vulkan-memory-allocator",
         "vulkan-headers",
+        {
+          "name": "imgui",
+          "features": ["sdl3-binding", "vulkan-binding"]
+        },
         {
           "name": "shaderc",
           "host": true,

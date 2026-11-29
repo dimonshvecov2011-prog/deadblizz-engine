@@ -22,6 +22,9 @@ void Input::process_event(const Event& event) noexcept
         mouse_x_ = event.native.motion.x;
         mouse_y_ = event.native.motion.y;
         break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        mouse_wheel_y_ += event.native.wheel.y;
+        break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
     {
@@ -45,6 +48,7 @@ void Input::process_event(const Event& event) noexcept
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         keys_.fill(false);
         mouse_buttons_ = 0;
+        mouse_wheel_y_ = 0.0F;
         break;
     default:
         break;
@@ -73,5 +77,12 @@ float Input::mouse_x() const noexcept
 float Input::mouse_y() const noexcept
 {
     return mouse_y_;
+}
+
+float Input::consume_mouse_wheel_y() noexcept
+{
+    const float delta = mouse_wheel_y_;
+    mouse_wheel_y_ = 0.0F;
+    return delta;
 }
 } // namespace db::platform

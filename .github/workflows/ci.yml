@@ -23,9 +23,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config glslc \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
-            libxss-dev libxtst-dev libxkbcommon-dev
+          sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config glslc bison libvulkan-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxrender-dev \
+            libwayland-dev libegl-dev libudev-dev libxss-dev libxtst-dev libxkbcommon-dev
 
       - name: Check out vcpkg
         uses: actions/checkout@v4
@@ -48,3 +48,41 @@ jobs:
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel
+
+  server-only:
+    name: Ubuntu / server-only
+    runs-on: ubuntu-latest
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Install C++ build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential
+
+      - name: Check out vcpkg
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
+          path: vcpkg
+
+      - name: Bootstrap vcpkg
+        run: ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
+
+      - name: Configure headless build
+        run: cmake -S . -B build/server-only -DCMAKE_BUILD_TYPE=Release -DDEADBLIZZ_BUILD_CLIENT=OFF
+
+      - name: Build headless server
+        run: cmake --build build/server-only --target deadblizz_server --parallel
+
+      - name: Check dynamic dependencies
+        run: |
+          ldd build/server-only/deadblizz_server | tee build/server-only/ldd.txt
+          if grep -Eiq 'lib(SDL3?|vulkan|imgui)' build/server-only/ldd.txt; then
+            echo 'Headless server unexpectedly links a graphics dependency.' >&2
+            exit 1
+          fi

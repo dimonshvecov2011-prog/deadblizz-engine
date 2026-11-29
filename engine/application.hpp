@@ -3,6 +3,7 @@
 #include "core/timer.hpp"
 #include "platform/input.hpp"
 #include "platform/window.hpp"
+#include "renderer/render_settings.hpp"
 #include "renderer/renderer.hpp"
 #include "sim/simulation.hpp"
 
@@ -19,13 +20,14 @@ class Application
 
   private:
     void update(double delta_time);
-    void render(double alpha);
+    void render(double alpha, double frame_delta, double fps);
 
     platform::Window window_;
     renderer::Renderer renderer_;
     platform::Input input_;
     core::Timer timer_;
     sim::Simulation simulation_;
+    renderer::FrameSettings frame_settings_{};
     double accumulator_{0.0};
     bool running_{false};
     bool initialized_{false};
