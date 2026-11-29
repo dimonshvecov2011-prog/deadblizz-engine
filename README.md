@@ -17,7 +17,7 @@ Linux (Ubuntu):
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config
+sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config libx11-dev
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
 git -C "$HOME/vcpkg" checkout --detach ba33ef1a2fb3c6519e819cd767bb8fd1677f1323
 "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
