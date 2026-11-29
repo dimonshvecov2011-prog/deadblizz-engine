@@ -1,13 +1,13 @@
 # Deadblizz Engine
 
-Кроссплатформенный скелет 3D-игрового движка на C++20. Сборка создаёт клиент `deadblizz`, статические библиотеки `deadblizz_engine`, `deadblizz_sim`, `deadblizz_core` и графически независимый консольный сервер `deadblizz_server`. Клиент и сервер используют одну симуляцию с фиксированным шагом 60 Гц.
+Кроссплатформенный игровой движок на C++20. Клиент `deadblizz` использует SDL3 и Vulkan 1.3 с dynamic rendering и synchronization2; выделенный сервер `deadblizz_server` остаётся headless и использует ту же симуляцию с фиксированным шагом 60 Гц.
 
 ## Требования
 
-- CMake 3.25 или новее
-- C++20-компилятор (MSVC, GCC или Clang)
-- Git
-- [vcpkg](https://github.com/microsoft/vcpkg) в manifest mode — SDL3 и spdlog устанавливаются автоматически.
+- CMake 3.25 или новее и C++20-компилятор (MSVC, GCC или Clang)
+- Git и [vcpkg](https://github.com/microsoft/vcpkg) в manifest mode, закреплённый на revision ниже
+- Для клиента — Vulkan 1.3-capable loader/driver; валидационные слои Khronos рекомендуются для Debug
+- Для компиляции GLSL — `glslc`; manifest устанавливает Windows-host tool через vcpkg `shaderc`, на Ubuntu используется системный пакет
 
 ## Получение и настройка vcpkg
 
@@ -17,7 +17,7 @@ Linux (Ubuntu):
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config \
+sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config glslc \
   libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
   libxss-dev libxtst-dev libxkbcommon-dev
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
@@ -35,7 +35,7 @@ git -C "$env:USERPROFILE\vcpkg" checkout --detach ba33ef1a2fb3c6519e819cd767bb8f
 $env:VCPKG_ROOT = "$env:USERPROFILE\vcpkg"
 ```
 
-На Windows установите Visual Studio 2022 с компонентом **Desktop development with C++**. На Ubuntu требуются CMake и перечисленные выше build-зависимости.
+На Windows установите Visual Studio 2022 с компонентом **Desktop development with C++**. Клиентская vcpkg feature устанавливает SDL3 с Vulkan, Volk, Vulkan-Headers, VMA и host-инструмент `glslc` из shaderc. На Ubuntu кроме перечисленных выше build-зависимостей требуется Vulkan 1.3 loader/driver для запуска клиента.
 
 ## Сборка
 
@@ -51,13 +51,16 @@ cmake --preset release
 cmake --build --preset release
 ```
 
-Сборка создаёт оба приложения. Для сборки только выделенного сервера можно запросить конкретный target:
+Сборка клиента компилирует `shaders/triangle.vert` и `shaders/triangle.frag` в SPIR-V через `glslc` и копирует результат в папку `shaders/` рядом с исполняемым файлом.
+
+Чтобы настроить и собрать только headless-сервер без SDL3, Vulkan или `glslc`, отключите client feature:
 
 ```sh
-cmake --build --preset debug --target deadblizz_server
+cmake -S . -B build/server -DDEADBLIZZ_BUILD_CLIENT=OFF
+cmake --build build/server --target deadblizz_server
 ```
 
-`deadblizz_server` не создаёт окно и не линкуется с SDL3, platform или renderer; его можно запускать в Linux без графической сессии. Он пишет номер тика и `60 Hz` раз в секунду. Для остановки нажмите Ctrl+C.
+`deadblizz_server` не создаёт окно и не линкуется с SDL3, Vulkan, platform или renderer; его можно запускать в Linux без графической сессии. Он пишет номер тика и `60 Hz` раз в секунду. Для остановки нажмите Ctrl+C.
 
 Linux:
 
@@ -73,30 +76,30 @@ Windows (генератор Visual Studio):
 .\build\debug\Debug\deadblizz_server.exe
 ```
 
-Клиент логирует FPS раз в секунду. Сервер обрабатывает SIGINT/SIGTERM и сообщает количество тиков при завершении.
+Клиент использует FIFO presentation mode (vsync), логирует версию Vulkan, имя GPU, формат swapchain и FPS. В Debug validation layers включаются, если `VK_LAYER_KHRONOS_validation` доступен. Свёрнутое окно приостанавливает рендер и блокирует цикл ожиданием событий.
 
 ## Структура
 
 ```text
 engine/core/          Логгер и таймер, без графических зависимостей
-engine/platform/      Клиентская платформа SDL3 и ввод
-engine/renderer/      Клиентский рендерер (пока placeholder)
+engine/platform/      Клиентская платформа SDL3, окно и ввод
+engine/renderer/      Клиентский Vulkan context, swapchain и renderer
 engine/net/           Будущий сетевой транспорт (placeholder)
 engine/sim/           Общая симуляция и фиксированный тик
 engine/application.*  Клиентский цикл событий, симуляции и рендера
 game/client/          Приложение-клиент
-game/server/          Выделенный сервер
+game/server/          Выделенный headless-сервер
 game/shared/          Общие правила и константы
 assets/               Ресурсы
-shaders/              Шейдеры
+shaders/              GLSL-шейдеры клиентского triangle renderer
 third_party/          Сторонние библиотеки (зависимости управляются vcpkg)
 docs/ARCHITECTURE.md  Ограничения зависимостей и схема архитектуры
 ```
 
 ## Архитектурное правило
 
-Код в `engine/core`, `engine/sim` и `game/shared` не включает заголовки SDL, Vulkan или ImGui. Подробности и направления зависимостей описаны в [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Код в `engine/core`, `engine/sim` и `game/shared` не включает заголовки SDL, Vulkan или ImGui. Сервер линкуется только с core, sim и game/shared. Подробности и направления зависимостей описаны в [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## CI и форматирование
 
-GitHub Actions собирает оба приложения в Debug и Release на `ubuntu-latest` и `windows-latest`. Формат C++ задаётся в `.clang-format`.
+GitHub Actions собирает client и headless server в Debug и Release на `ubuntu-latest` и `windows-latest`. Формат C++ задаётся в `.clang-format`.

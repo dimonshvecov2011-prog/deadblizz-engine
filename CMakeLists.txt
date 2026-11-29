@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.25)
 
+option(DEADBLIZZ_BUILD_CLIENT "Build the SDL3/Vulkan client" ON)
+if(DEADBLIZZ_BUILD_CLIENT)
+    list(APPEND VCPKG_MANIFEST_FEATURES client)
+endif()
+
 if(DEFINED ENV{VCPKG_ROOT} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
         CACHE STRING "Path to the vcpkg toolchain file")
@@ -10,11 +15,24 @@ project(DeadblizzEngine VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-
 option(DEADBLIZZ_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 
 find_package(spdlog CONFIG REQUIRED)
-find_package(SDL3 CONFIG REQUIRED)
+if(DEADBLIZZ_BUILD_CLIENT)
+    find_package(SDL3 CONFIG REQUIRED)
+    find_package(volk CONFIG REQUIRED)
+    find_package(VulkanHeaders CONFIG REQUIRED)
+    find_package(VulkanMemoryAllocator CONFIG REQUIRED)
+
+    set(_deadblizz_glslc_hints)
+    if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_HOST_TRIPLET)
+        list(APPEND _deadblizz_glslc_hints
+            "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/shaderc")
+    endif()
+    find_program(DEADBLIZZ_GLSLC_EXECUTABLE NAMES glslc glslc.exe
+        HINTS ${_deadblizz_glslc_hints}
+        REQUIRED)
+endif()
 
 add_library(deadblizz_core STATIC
     engine/core/logger.cpp
@@ -32,26 +50,77 @@ target_link_libraries(deadblizz_sim PUBLIC deadblizz_core)
 add_library(deadblizz_game_shared INTERFACE)
 target_include_directories(deadblizz_game_shared INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/game")
 
-add_library(deadblizz_engine STATIC
-    engine/application.cpp
-    engine/platform/input.cpp
-    engine/platform/window.cpp
-)
-add_library(Deadblizz::Engine ALIAS deadblizz_engine)
-target_include_directories(deadblizz_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
-target_link_libraries(deadblizz_engine
-    PUBLIC
-        deadblizz_core
-        deadblizz_sim
-        deadblizz_game_shared
-        SDL3::SDL3
-)
-
-add_executable(deadblizz game/client/main.cpp)
-target_link_libraries(deadblizz PRIVATE Deadblizz::Engine deadblizz_game_shared)
-
 add_executable(deadblizz_server game/server/main.cpp)
 target_link_libraries(deadblizz_server PRIVATE deadblizz_core deadblizz_sim deadblizz_game_shared)
+
+if(DEADBLIZZ_BUILD_CLIENT)
+    add_library(deadblizz_renderer STATIC
+        engine/renderer/vulkan_context.cpp
+        engine/renderer/swapchain.cpp
+        engine/renderer/renderer.cpp
+    )
+    target_include_directories(deadblizz_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+    target_link_libraries(deadblizz_renderer
+        PUBLIC
+            deadblizz_core
+            SDL3::SDL3
+            volk::volk
+            volk::volk_headers
+            Vulkan::Headers
+        PRIVATE
+            GPUOpen::VulkanMemoryAllocator
+    )
+
+    add_library(deadblizz_engine STATIC
+        engine/application.cpp
+        engine/platform/input.cpp
+        engine/platform/window.cpp
+    )
+    add_library(Deadblizz::Engine ALIAS deadblizz_engine)
+    target_include_directories(deadblizz_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+    target_link_libraries(deadblizz_engine
+        PUBLIC
+            deadblizz_core
+            deadblizz_sim
+            deadblizz_game_shared
+            deadblizz_renderer
+    )
+
+    add_executable(deadblizz game/client/main.cpp)
+    target_link_libraries(deadblizz PRIVATE Deadblizz::Engine deadblizz_game_shared)
+
+    set(_shader_source_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+    set(_shader_output_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
+    set(_vertex_spv "${_shader_output_dir}/triangle.vert.spv")
+    set(_fragment_spv "${_shader_output_dir}/triangle.frag.spv")
+
+    add_custom_command(
+        OUTPUT "${_vertex_spv}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_shader_output_dir}"
+        COMMAND "${DEADBLIZZ_GLSLC_EXECUTABLE}"
+            "${_shader_source_dir}/triangle.vert" -o "${_vertex_spv}"
+        DEPENDS "${_shader_source_dir}/triangle.vert"
+        VERBATIM
+    )
+    add_custom_command(
+        OUTPUT "${_fragment_spv}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_shader_output_dir}"
+        COMMAND "${DEADBLIZZ_GLSLC_EXECUTABLE}"
+            "${_shader_source_dir}/triangle.frag" -o "${_fragment_spv}"
+        DEPENDS "${_shader_source_dir}/triangle.frag"
+        VERBATIM
+    )
+    add_custom_target(deadblizz_shaders DEPENDS "${_vertex_spv}" "${_fragment_spv}")
+    add_dependencies(deadblizz deadblizz_shaders)
+    add_custom_command(TARGET deadblizz POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:deadblizz>/shaders"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_vertex_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/triangle.vert.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_fragment_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/triangle.frag.spv"
+        VERBATIM
+    )
+endif()
 
 function(deadblizz_configure_warnings target_name)
     if(MSVC)
@@ -69,6 +138,9 @@ endfunction()
 
 deadblizz_configure_warnings(deadblizz_core)
 deadblizz_configure_warnings(deadblizz_sim)
-deadblizz_configure_warnings(deadblizz_engine)
-deadblizz_configure_warnings(deadblizz)
 deadblizz_configure_warnings(deadblizz_server)
+if(DEADBLIZZ_BUILD_CLIENT)
+    deadblizz_configure_warnings(deadblizz_renderer)
+    deadblizz_configure_warnings(deadblizz_engine)
+    deadblizz_configure_warnings(deadblizz)
+endif()
