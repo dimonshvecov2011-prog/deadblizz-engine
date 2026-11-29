@@ -31,6 +31,7 @@ class VulkanContext final
     [[nodiscard]] VkQueue present_queue() const noexcept;
     [[nodiscard]] std::uint32_t graphics_queue_family() const noexcept;
     [[nodiscard]] std::uint32_t present_queue_family() const noexcept;
+    [[nodiscard]] VmaAllocator_T* allocator() const noexcept;
     [[nodiscard]] const std::string& device_name() const noexcept;
     [[nodiscard]] std::uint32_t api_version() const noexcept;
 

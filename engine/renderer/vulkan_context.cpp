@@ -574,6 +574,11 @@ std::uint32_t VulkanContext::present_queue_family() const noexcept
     return present_queue_family_;
 }
 
+VmaAllocator_T* VulkanContext::allocator() const noexcept
+{
+    return allocator_;
+}
+
 const std::string& VulkanContext::device_name() const noexcept
 {
     return device_name_;

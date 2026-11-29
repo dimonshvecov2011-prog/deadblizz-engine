@@ -57,6 +57,11 @@ if(DEADBLIZZ_BUILD_CLIENT)
     add_library(deadblizz_renderer STATIC
         engine/renderer/vulkan_context.cpp
         engine/renderer/swapchain.cpp
+        engine/renderer/frame_context.cpp
+        engine/renderer/pipeline.cpp
+        engine/renderer/buffer.cpp
+        engine/renderer/image.cpp
+        engine/renderer/upload_context.cpp
         engine/renderer/renderer.cpp
     )
     target_include_directories(deadblizz_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
