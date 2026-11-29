@@ -1,0 +1,19 @@
+{
+  "name": "deadblizz-engine",
+  "version-string": "0.1.0",
+  "description": "A small cross-platform C++20 game engine skeleton",
+  "dependencies": [
+    {
+      "name": "sdl3",
+      "default-features": false,
+      "features": ["x11"],
+      "platform": "linux"
+    },
+    {
+      "name": "sdl3",
+      "default-features": false,
+      "platform": "windows"
+    },
+    "spdlog"
+  ]
+}
