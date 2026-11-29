@@ -23,7 +23,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config libx11-dev
+          sudo apt-get install -y build-essential autoconf autoconf-archive automake libtool pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxss-dev libxtst-dev libxkbcommon-dev
 
       - name: Check out vcpkg
         uses: actions/checkout@v4
