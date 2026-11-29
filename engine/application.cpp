@@ -1,8 +1,12 @@
 #include "application.hpp"
 
 #include "core/logger.hpp"
+#include "shared/game_rules.hpp"
+#include "sim/tick_rate.hpp"
 
 #include <SDL3/SDL.h>
+
+#include <algorithm>
 
 namespace db
 {
@@ -13,12 +17,14 @@ bool Application::init()
         return true;
     }
 
-    if (!window_.create("Deadblizz", 1280, 720))
+    if (!window_.create(game::GAME_TITLE, game::INITIAL_WINDOW_WIDTH, game::INITIAL_WINDOW_HEIGHT))
     {
         return false;
     }
 
     timer_.reset();
+    simulation_.reset();
+    accumulator_ = 0.0;
     running_ = true;
     initialized_ = true;
     shutdown_ = false;
@@ -33,6 +39,8 @@ void Application::run()
         return;
     }
 
+    constexpr double fixed_delta_time = sim::FIXED_DELTA_TIME;
+    constexpr double max_frame_delta = 0.25;
     unsigned int frame_count = 0;
     double fps_elapsed = 0.0;
     platform::Event event;
@@ -55,12 +63,18 @@ void Application::run()
             break;
         }
 
-        const double delta_time = timer_.tick();
-        update(delta_time);
-        render();
+        const double frame_delta = std::min(timer_.tick(), max_frame_delta);
+        accumulator_ += frame_delta;
+        while (accumulator_ >= fixed_delta_time)
+        {
+            update(fixed_delta_time);
+            accumulator_ -= fixed_delta_time;
+        }
+
+        render(accumulator_ / fixed_delta_time);
 
         ++frame_count;
-        fps_elapsed += delta_time;
+        fps_elapsed += frame_delta;
         if (fps_elapsed >= 1.0)
         {
             const double fps = static_cast<double>(frame_count) / fps_elapsed;
@@ -93,11 +107,12 @@ const platform::Input& Application::input() const noexcept
 
 void Application::update(double delta_time)
 {
-    static_cast<void>(delta_time);
+    simulation_.fixed_update(delta_time);
 }
 
-void Application::render()
+void Application::render(double alpha)
 {
+    static_cast<void>(alpha);
     // Rendering is intentionally a stub until the Vulkan milestone.
 }
 } // namespace db
