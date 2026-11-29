@@ -4,17 +4,33 @@
   "builtin-baseline": "ba33ef1a2fb3c6519e819cd767bb8fd1677f1323",
   "description": "A small cross-platform C++20 game engine skeleton",
   "dependencies": [
-    {
-      "name": "sdl3",
-      "default-features": false,
-      "features": ["x11"],
-      "platform": "linux"
-    },
-    {
-      "name": "sdl3",
-      "default-features": false,
-      "platform": "windows"
-    },
     "spdlog"
-  ]
+  ],
+  "features": {
+    "client": {
+      "description": "SDL3 windowing and Vulkan 1.3 renderer dependencies",
+      "dependencies": [
+        {
+          "name": "sdl3",
+          "default-features": false,
+          "features": ["vulkan", "x11"],
+          "platform": "linux"
+        },
+        {
+          "name": "sdl3",
+          "default-features": false,
+          "features": ["vulkan"],
+          "platform": "windows"
+        },
+        "volk",
+        "vulkan-memory-allocator",
+        "vulkan-headers",
+        {
+          "name": "shaderc",
+          "host": true,
+          "platform": "windows"
+        }
+      ]
+    }
+  }
 }
