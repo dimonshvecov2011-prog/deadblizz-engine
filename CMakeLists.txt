@@ -265,7 +265,7 @@ endif()
 
 function(deadblizz_configure_warnings target_name)
     if(MSVC)
-        target_compile_options(${target_name} PRIVATE /W4)
+        target_compile_options(${target_name} PRIVATE /utf-8 /W4)
         if(DEADBLIZZ_WARNINGS_AS_ERRORS)
             target_compile_options(${target_name} PRIVATE /WX)
         endif()
