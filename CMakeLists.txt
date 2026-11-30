@@ -82,7 +82,10 @@ if(DEADBLIZZ_BUILD_CLIENT)
         engine/platform/window.cpp
     )
     target_include_directories(deadblizz_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
-    target_link_libraries(deadblizz_platform PUBLIC SDL3::SDL3)
+    target_link_libraries(deadblizz_platform
+        PUBLIC SDL3::SDL3
+        PRIVATE deadblizz_core
+    )
 endif()
 
 add_executable(deadblizz_server game/server/main.cpp)
