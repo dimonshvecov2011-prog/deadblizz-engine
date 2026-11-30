@@ -45,13 +45,14 @@ int main()
         unsigned int ticks_this_iteration = 0;
         while (g_running != 0 && now >= next_tick && ticks_this_iteration < max_catch_up_ticks)
         {
-            simulation.fixed_update(db::sim::FIXED_DELTA_TIME);
+            simulation.tick();
             ++ticks_this_iteration;
             next_tick += tick_interval;
 
             if (simulation.tick_count() % db::sim::TICK_RATE == 0)
             {
-                SPDLOG_INFO("tick {}, {} Hz", simulation.tick_count(), db::sim::TICK_RATE);
+                SPDLOG_INFO("tick {}, {} Hz, entities {}, active chunks {}", simulation.tick_count(),
+                            db::sim::TICK_RATE, simulation.world().entity_count(), simulation.chunks().active_count());
             }
 
             now = Clock::now();

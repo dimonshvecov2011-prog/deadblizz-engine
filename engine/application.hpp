@@ -6,6 +6,7 @@
 #include "renderer/camera_controller.hpp"
 #include "renderer/render_settings.hpp"
 #include "renderer/renderer.hpp"
+#include "renderer/camera_controller.hpp"
 #include "sim/simulation.hpp"
 
 namespace db

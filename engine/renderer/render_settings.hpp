@@ -21,11 +21,22 @@ struct LightSettings
     float ambient_strength{0.28F};
 };
 
+struct ShadowSettings
+{
+    static constexpr unsigned int MAP_SIZE = 2048;
+    float bias{0.0015F};
+    float normal_offset{0.02F};
+    float orthographic_extent{80.0F};
+    bool enabled{true};
+};
+
 struct FrameSettings
 {
     CameraSettings camera{};
     LightSettings light{};
+    ShadowSettings shadows{};
     double fps{0.0};
     double frame_time_ms{0.0};
+    int artificial_fps_limit{0};
 };
 } // namespace db::renderer

@@ -1,6 +1,6 @@
 # Deadblizz Engine
 
-Кроссплатформенный игровой движок на C++20. Клиент `deadblizz` использует SDL3 и Vulkan 1.3 с dynamic rendering и synchronization2: загружает glTF-сцену, текстуры и простое Lambert-освещение, рисует depth-tested геометрию и отладочное окно ImGui. Выделенный сервер `deadblizz_server` остаётся headless и использует общую симуляцию с фиксированным шагом 60 Гц.
+Кроссплатформенный игровой движок на C++20. Клиент `deadblizz` использует SDL3 и Vulkan 1.3 с dynamic rendering и synchronization2: загружает glTF-сцену, текстуры и Lambert-освещение, рисует depth-tested геометрию и отладочное окно ImGui. Игровой мир живёт в общей headless ECS-симуляции на EnTT; клиент интерполирует `PreviousTransform`/`Transform`, а выделенный сервер `deadblizz_server` запускает те же системы с фиксированным шагом 60 Гц.
 
 ## Требования
 
@@ -62,7 +62,15 @@ cmake -S . -B build/server -DDEADBLIZZ_BUILD_CLIENT=OFF
 cmake --build build/server --target deadblizz_server
 ```
 
-`deadblizz_server` не создаёт окно и не линкуется с SDL3, Vulkan, ImGui, platform или renderer; его можно запускать без графической сессии. Он пишет номер тика и `60 Hz` раз в секунду. Для остановки нажмите Ctrl+C.
+Для headless-тестов симуляции:
+
+```sh
+cmake -S . -B build/server -DDEADBLIZZ_BUILD_CLIENT=OFF -DDEADBLIZZ_BUILD_TESTS=ON
+cmake --build build/server --target deadblizz_server deadblizz_sim_tests
+ctest --test-dir build/server --output-on-failure
+```
+
+`deadblizz_server` не создаёт окно и не линкуется с SDL3, Vulkan, ImGui, platform или renderer; его можно запускать без графической сессии. Он пишет номер тика, `60 Hz`, число ECS-сущностей и активных чанков раз в секунду. Для остановки нажмите Ctrl+C.
 
 Linux:
 
@@ -94,7 +102,7 @@ engine/platform/      Клиентская платформа SDL3, окно и 
 engine/assets/        CPU-only glTF 2.0 loader и структуры mesh/image/material
 engine/renderer/      Клиентский Vulkan context, ресурсы, uploads и renderer
 engine/net/           Будущий сетевой транспорт (placeholder)
-engine/sim/           Общая симуляция и фиксированный тик
+engine/sim/           Общая EnTT ECS-симуляция, интерполяция и стриминг чанков
 engine/application.*  Клиентский цикл, камера и рендер
 game/client/          Приложение-клиент
 game/server/          Выделенный headless-сервер
@@ -104,6 +112,11 @@ shaders/              GLSL-шейдеры scene renderer
 third_party/          Сторонние библиотеки (зависимости управляются vcpkg)
 docs/ARCHITECTURE.md  Ограничения зависимостей и схема архитектуры
 ```
+
+В debug-окне M4 есть artificial FPS limit для проверки плавности движения при FPS ниже или
+выше tick rate. Параметры направленного света включают bias и normal offset для shadow mapping
+(одна карта D32_SFLOAT 2048×2048 с PCF). `ChunkManager` работает headless, использует
+гистерезис и подключается к клиентскому или серверному `IChunkLoader`.
 
 ## Архитектурное правило
 

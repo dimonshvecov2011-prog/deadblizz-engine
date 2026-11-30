@@ -49,6 +49,9 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel
 
+      - name: Run simulation tests
+        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
+
   server-only:
     name: Ubuntu / server-only
     runs-on: ubuntu-latest
@@ -77,7 +80,10 @@ jobs:
         run: cmake -S . -B build/server-only -DCMAKE_BUILD_TYPE=Release -DDEADBLIZZ_BUILD_CLIENT=OFF
 
       - name: Build headless server
-        run: cmake --build build/server-only --target deadblizz_server --parallel
+        run: cmake --build build/server-only --target deadblizz_server deadblizz_sim_tests --parallel
+
+      - name: Run headless simulation tests
+        run: ctest --test-dir build/server-only --output-on-failure
 
       - name: Check dynamic dependencies
         run: |

@@ -7,6 +7,8 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 
 namespace db
 {
@@ -141,6 +143,16 @@ void Application::render(double alpha, double frame_delta, double fps)
     if (renderer_.begin_frame(frame_settings_))
     {
         renderer_.end_frame();
+    }
+    if (frame_settings_.artificial_fps_limit > 0)
+    {
+        const auto frame_budget = std::chrono::duration<double>(
+            1.0 / static_cast<double>(frame_settings_.artificial_fps_limit));
+        const auto requested_sleep = frame_budget - std::chrono::duration<double>(frame_delta);
+        if (requested_sleep > std::chrono::duration<double>::zero())
+        {
+            std::this_thread::sleep_for(requested_sleep);
+        }
     }
 }
 } // namespace db
