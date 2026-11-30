@@ -17,7 +17,6 @@ namespace db::renderer
 namespace
 {
 constexpr VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
-constexpr float PI = 3.14159265358979323846F;
 static_assert(sizeof(deadblizz::assets::Vertex) == 32);
 
 bool check_vk(VkResult result, const char* operation)
@@ -29,97 +28,7 @@ bool check_vk(VkResult result, const char* operation)
     SPDLOG_ERROR("{} failed with VkResult {}", operation, static_cast<int>(result));
     return false;
 }
-struct Vec3
-{
-    float x;
-    float y;
-    float z;
-};
-Vec3 add(Vec3 a, Vec3 b) noexcept
-{
-    return {a.x + b.x, a.y + b.y, a.z + b.z};
-}
-Vec3 subtract(Vec3 a, Vec3 b) noexcept
-{
-    return {a.x - b.x, a.y - b.y, a.z - b.z};
-}
-Vec3 scale(Vec3 a, float factor) noexcept
-{
-    return {a.x * factor, a.y * factor, a.z * factor};
-}
-float dot(Vec3 a, Vec3 b) noexcept
-{
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-Vec3 cross(Vec3 a, Vec3 b) noexcept
-{
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-Vec3 normalize(Vec3 value, Vec3 fallback = {0.0F, 0.0F, -1.0F}) noexcept
-{
-    const float length_squared = dot(value, value);
-    return length_squared <= std::numeric_limits<float>::epsilon()
-               ? fallback
-               : scale(value, 1.0F / std::sqrt(length_squared));
-}
-std::array<float, 16> multiply_matrices(const std::array<float, 16>& left,
-                                        const std::array<float, 16>& right) noexcept
-{
-    std::array<float, 16> result{};
-    for (std::size_t column = 0; column < 4; ++column)
-    {
-        for (std::size_t row = 0; row < 4; ++row)
-        {
-            for (std::size_t inner = 0; inner < 4; ++inner)
-            {
-                result[column * 4 + row] += left[inner * 4 + row] * right[column * 4 + inner];
-            }
-        }
-    }
-    return result;
-}
-std::array<float, 16> make_view_projection(const FrameSettings& settings,
-                                           VkExtent2D extent,
-                                           Vec3& camera_position) noexcept
-{
-    const float horizontal_distance = std::max(settings.camera.horizontal_distance, 0.05F);
-    const float yaw = settings.camera.yaw_radians;
-    const Vec3 target{
-        settings.camera.target[0], settings.camera.target[1], settings.camera.target[2]};
-    camera_position = add(target,
-                          {std::sin(yaw) * horizontal_distance,
-                           std::max(settings.camera.height, 0.05F),
-                           std::cos(yaw) * horizontal_distance});
-    const Vec3 forward = normalize(subtract(target, camera_position));
-    const Vec3 right = normalize(cross(forward, {0.0F, 1.0F, 0.0F}), {1.0F, 0.0F, 0.0F});
-    const Vec3 up = cross(right, forward);
-    std::array<float, 16> view{};
-    view[0] = right.x;
-    view[1] = up.x;
-    view[2] = -forward.x;
-    view[4] = right.y;
-    view[5] = up.y;
-    view[6] = -forward.y;
-    view[8] = right.z;
-    view[9] = up.z;
-    view[10] = -forward.z;
-    view[12] = -dot(right, camera_position);
-    view[13] = -dot(up, camera_position);
-    view[14] = dot(forward, camera_position);
-    view[15] = 1.0F;
-    const float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
-    const float fov = std::clamp(settings.camera.vertical_fov_degrees, 10.0F, 120.0F);
-    const float focal = 1.0F / std::tan(fov * (PI / 360.0F));
-    constexpr float near_plane = 0.1F;
-    constexpr float far_plane = 1000.0F;
-    std::array<float, 16> projection{};
-    projection[0] = focal / aspect;
-    projection[5] = -focal;
-    projection[10] = far_plane / (near_plane - far_plane);
-    projection[11] = -1.0F;
-    projection[14] = far_plane * near_plane / (near_plane - far_plane);
-    return multiply_matrices(projection, view);
-}
+
 std::uint32_t full_mip_count(std::uint32_t width, std::uint32_t height) noexcept
 {
     std::uint32_t count = 1;
@@ -158,52 +67,6 @@ bool SceneRenderer::initialize_pipeline()
     const std::filesystem::path base_path(raw_base_path);
     return pipeline_.initialize(
         context_, swapchain_.image_format(), DEPTH_FORMAT, base_path / "shaders");
-}
-
-bool SceneRenderer::create_depth_images()
-{
-    if (context_.physical_device() == VK_NULL_HANDLE || swapchain_.handle() == VK_NULL_HANDLE)
-    {
-        return false;
-    }
-    VkFormatProperties properties{};
-    vkGetPhysicalDeviceFormatProperties(context_.physical_device(), DEPTH_FORMAT, &properties);
-    if ((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) == 0)
-    {
-        SPDLOG_ERROR("VK_FORMAT_D32_SFLOAT is unsupported as an optimal depth attachment");
-        return false;
-    }
-    const VkExtent2D extent = swapchain_.extent();
-    if (extent.width == 0 || extent.height == 0)
-    {
-        return false;
-    }
-    depth_images_.clear();
-    depth_images_.reserve(swapchain_.image_count());
-    for (std::size_t index = 0; index < swapchain_.image_count(); ++index)
-    {
-        VkImageCreateInfo image_info{};
-        image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        image_info.imageType = VK_IMAGE_TYPE_2D;
-        image_info.format = DEPTH_FORMAT;
-        image_info.extent = {extent.width, extent.height, 1};
-        image_info.mipLevels = 1;
-        image_info.arrayLayers = 1;
-        image_info.samples = VK_SAMPLE_COUNT_1_BIT;
-        image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        image_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        VmaAllocationCreateInfo allocation_info{};
-        allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        Image depth;
-        if (!depth.create(context_, image_info, allocation_info, VK_IMAGE_ASPECT_DEPTH_BIT))
-        {
-            return false;
-        }
-        depth_images_.push_back(std::move(depth));
-    }
-    return true;
 }
 
 bool SceneRenderer::load_scene_and_upload()
@@ -300,10 +163,17 @@ bool SceneRenderer::load_scene_and_upload()
     const std::uint32_t fallback_texture = static_cast<std::uint32_t>(textures_.size() - 1U);
 
     material_factors_.reserve(scene.materials.size() + 1U);
+    material_parameters_.clear();
+    material_parameters_.reserve(scene.materials.size() + 1U);
+    material_texture_indices_.clear();
     material_texture_indices_.reserve(scene.materials.size() + 1U);
     for (const auto& material : scene.materials)
     {
         material_factors_.push_back(material.baseColorFactor);
+        material_parameters_.push_back({material.alphaMask ? 1.0F : 0.0F,
+                                        std::clamp(material.alphaCutoff, 0.0F, 1.0F),
+                                        0.0F,
+                                        0.0F});
         const std::uint32_t texture_index =
             material.baseColorImage && *material.baseColorImage < scene.images.size()
                 ? *material.baseColorImage
@@ -312,6 +182,7 @@ bool SceneRenderer::load_scene_and_upload()
     }
     fallback_material_index_ = static_cast<std::uint32_t>(material_factors_.size());
     material_factors_.push_back({1.0F, 1.0F, 1.0F, 1.0F});
+    material_parameters_.push_back({0.0F, 0.5F, 0.0F, 0.0F});
     material_texture_indices_.push_back(fallback_texture);
 
     meshes_.reserve(scene.meshes.size());
@@ -366,14 +237,21 @@ void SceneRenderer::destroy_descriptors() noexcept
         vkDestroyDescriptorPool(context_.device(), descriptor_pool_, nullptr);
     }
     descriptor_pool_ = VK_NULL_HANDLE;
+    if (context_.device() != VK_NULL_HANDLE && shadow_sampler_ != VK_NULL_HANDLE)
+    {
+        vkDestroySampler(context_.device(), shadow_sampler_, nullptr);
+    }
+    shadow_sampler_ = VK_NULL_HANDLE;
 }
 
 bool SceneRenderer::create_sampler_and_descriptors()
 {
-    if (pipeline_.handle() == VK_NULL_HANDLE || textures_.empty() || material_factors_.empty())
+    if (pipeline_.handle() == VK_NULL_HANDLE || textures_.empty() || material_factors_.empty() ||
+        !shadow_map_created_ || depth_images_.size() != swapchain_.image_count() + 1U)
     {
         return false;
     }
+    destroy_descriptors();
     if (sampler_ == VK_NULL_HANDLE)
     {
         VkSamplerCreateInfo info{};
@@ -397,10 +275,33 @@ bool SceneRenderer::create_sampler_and_descriptors()
             return false;
         }
     }
+    if (shadow_sampler_ == VK_NULL_HANDLE)
+    {
+        VkSamplerCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        info.magFilter = VK_FILTER_NEAREST;
+        info.minFilter = VK_FILTER_NEAREST;
+        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+        info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+        info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+        info.anisotropyEnable = VK_FALSE;
+        info.compareEnable = VK_FALSE;
+        info.compareOp = VK_COMPARE_OP_ALWAYS;
+        info.minLod = 0.0F;
+        info.maxLod = 0.0F;
+        info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+        if (!check_vk(vkCreateSampler(context_.device(), &info, nullptr, &shadow_sampler_),
+                      "vkCreateSampler(shadow)"))
+        {
+            return false;
+        }
+    }
     const std::size_t frames = frame_context_.frame_count();
     const std::size_t materials = material_factors_.size();
     if (frames == 0 || materials == 0 ||
-        frames > std::numeric_limits<std::uint32_t>::max() / materials)
+        frames > std::numeric_limits<std::uint32_t>::max() / materials ||
+        frames * materials > std::numeric_limits<std::uint32_t>::max() / 2U)
     {
         SPDLOG_ERROR("Invalid per-frame material descriptor set count");
         return false;
@@ -441,10 +342,9 @@ bool SceneRenderer::create_sampler_and_descriptors()
             frame_resources_.push_back(std::move(resource));
         }
     }
-    destroy_descriptors();
     const std::array pool_sizes{
         VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, set_count},
-        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, set_count}};
+        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, set_count * 2U}};
     VkDescriptorPoolCreateInfo pool_info{};
     pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool_info.maxSets = set_count;
@@ -481,6 +381,10 @@ bool SceneRenderer::create_sampler_and_descriptors()
             image_info.sampler = sampler_;
             image_info.imageView = textures_[texture_index].view();
             image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            VkDescriptorImageInfo shadow_image_info{};
+            shadow_image_info.sampler = shadow_sampler_;
+            shadow_image_info.imageView = depth_images_.back().view();
+            shadow_image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             const std::array writes{VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                                          nullptr,
                                                          descriptor_set,
@@ -500,6 +404,16 @@ bool SceneRenderer::create_sampler_and_descriptors()
                                                          VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                                          &image_info,
                                                          nullptr,
+                                                         nullptr},
+                                    VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                                         nullptr,
+                                                         descriptor_set,
+                                                         2,
+                                                         0,
+                                                         1,
+                                                         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                                         &shadow_image_info,
+                                                         nullptr,
                                                          nullptr}};
             vkUpdateDescriptorSets(context_.device(),
                                    static_cast<std::uint32_t>(writes.size()),
@@ -518,18 +432,34 @@ bool SceneRenderer::update_uniform(FrameSettings& settings)
     {
         return false;
     }
+    use_render_instances_ = settings.use_render_instances;
+    render_instances_ = settings.render_instances;
     SceneUniform uniform{};
-    Vec3 camera{};
+    std::array<float, 3> camera{};
     uniform.view_projection = make_view_projection(settings, swapchain_.extent(), camera);
-    const Vec3 direction = normalize(
-        {settings.light.direction[0], settings.light.direction[1], settings.light.direction[2]},
-        {0.0F, 1.0F, 0.0F});
-    uniform.light_direction = {direction.x, direction.y, direction.z, 0.0F};
+    uniform.light_view_projection = make_shadow_view_projection(settings, swapchain_.extent());
+    const float direction_length =
+        std::sqrt(settings.light.direction[0] * settings.light.direction[0] +
+                  settings.light.direction[1] * settings.light.direction[1] +
+                  settings.light.direction[2] * settings.light.direction[2]);
+    const float direction_scale =
+        direction_length <= std::numeric_limits<float>::epsilon() ? 0.0F : 1.0F / direction_length;
+    uniform.light_direction =
+        direction_scale == 0.0F
+            ? std::array<float, 4>{0.0F, 1.0F, 0.0F, 0.0F}
+            : std::array<float, 4>{settings.light.direction[0] * direction_scale,
+                                   settings.light.direction[1] * direction_scale,
+                                   settings.light.direction[2] * direction_scale,
+                                   0.0F};
     uniform.light_color_ambient = {settings.light.color[0],
                                    settings.light.color[1],
                                    settings.light.color[2],
                                    std::clamp(settings.light.ambient_strength, 0.0F, 1.0F)};
-    uniform.camera_position = {camera.x, camera.y, camera.z, 1.0F};
+    uniform.camera_position = {camera[0], camera[1], camera[2], 1.0F};
+    uniform.shadow_parameters = {std::clamp(settings.shadows.bias, 0.0F, 0.05F),
+                                 std::clamp(settings.shadows.normal_offset, 0.0F, 2.0F),
+                                 settings.shadows.enabled ? 1.0F : 0.0F,
+                                 static_cast<float>(ShadowSettings::MAP_SIZE)};
     FrameResources& resources = frame_resources_[frame];
     std::memcpy(resources.mapped_uniform, &uniform, sizeof(uniform));
     return check_vk(

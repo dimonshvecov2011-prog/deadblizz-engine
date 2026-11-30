@@ -1,80 +1,139 @@
 #include "sim/chunks.hpp"
 
 #include <algorithm>
-#include <unordered_set>
+#include <cmath>
+#include <cstdint>
+#include <iterator>
+#include <limits>
+#include <utility>
 
 namespace db::sim
 {
-ChunkManager::ChunkManager(std::int32_t active_radius, std::int32_t hysteresis, std::int32_t chunk_size)
-    : active_radius_(std::max<std::int32_t>(0, active_radius)), hysteresis_(std::max<std::int32_t>(0, hysteresis)),
+namespace
+{
+std::int32_t clamp_coordinate(double value) noexcept
+{
+    if (std::isnan(value))
+        return 0;
+    if (value <= static_cast<double>(std::numeric_limits<std::int32_t>::min()))
+        return std::numeric_limits<std::int32_t>::min();
+    if (value >= static_cast<double>(std::numeric_limits<std::int32_t>::max()))
+        return std::numeric_limits<std::int32_t>::max();
+    return static_cast<std::int32_t>(value);
+}
+
+bool coordinate_less(ChunkCoord a, ChunkCoord b) noexcept
+{
+    return a.z == b.z ? a.x < b.x : a.z < b.z;
+}
+} // namespace
+
+ChunkManager::ChunkManager(std::int32_t active_radius,
+                           std::int32_t hysteresis,
+                           std::int32_t chunk_size)
+    : active_radius_(std::max<std::int32_t>(0, active_radius)),
+      hysteresis_(std::max<std::int32_t>(0, hysteresis)),
       chunk_size_(std::max<std::int32_t>(1, chunk_size))
 {
 }
 
 ChunkCoord ChunkManager::coordinate_for(Vec3 position) const noexcept
 {
-    return {static_cast<std::int32_t>(std::floor(position.x / static_cast<float>(chunk_size_))),
-            static_cast<std::int32_t>(std::floor(position.z / static_cast<float>(chunk_size_)))};
+    const auto size = static_cast<double>(chunk_size_);
+    const auto x = std::floor(static_cast<double>(position.x) / size);
+    const auto z = std::floor(static_cast<double>(position.z) / size);
+    return {clamp_coordinate(x), clamp_coordinate(z)};
 }
 
-bool ChunkManager::is_inside(ChunkCoord coordinate, ChunkCoord center, std::int32_t radius) const noexcept
+bool ChunkManager::is_inside(ChunkCoord coordinate,
+                             ChunkCoord center,
+                             std::int64_t radius) const noexcept
 {
-    return std::abs(coordinate.x - center.x) <= radius && std::abs(coordinate.z - center.z) <= radius;
+    const auto dx = static_cast<std::int64_t>(coordinate.x) - static_cast<std::int64_t>(center.x);
+    const auto dz = static_cast<std::int64_t>(coordinate.z) - static_cast<std::int64_t>(center.z);
+    return std::abs(dx) <= radius && std::abs(dz) <= radius;
+}
+
+void ChunkManager::add_square(std::vector<ChunkCoord>& coordinates,
+                              ChunkCoord center,
+                              std::int64_t radius) const
+{
+    constexpr auto min_coordinate =
+        static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min());
+    constexpr auto max_coordinate =
+        static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
+    const auto min_x = std::max(min_coordinate, static_cast<std::int64_t>(center.x) - radius);
+    const auto max_x = std::min(max_coordinate, static_cast<std::int64_t>(center.x) + radius);
+    const auto min_z = std::max(min_coordinate, static_cast<std::int64_t>(center.z) - radius);
+    const auto max_z = std::min(max_coordinate, static_cast<std::int64_t>(center.z) + radius);
+
+    for (auto z = min_z; z <= max_z; ++z)
+    {
+        for (auto x = min_x; x <= max_x; ++x)
+            coordinates.push_back({static_cast<std::int32_t>(x), static_cast<std::int32_t>(z)});
+    }
 }
 
 void ChunkManager::update(Vec3 position, IChunkLoader* loader)
 {
-    const auto next_center = coordinate_for(position);
-    last_loaded_.clear();
-    last_unloaded_.clear();
-    if (!initialized_ || next_center != center_)
-    {
-        rebuild(next_center, loader);
-    }
+    update(std::span<const Vec3>(&position, 1), loader);
 }
 
-void ChunkManager::rebuild(ChunkCoord next_center, IChunkLoader* loader)
+void ChunkManager::update(std::span<const Vec3> positions, IChunkLoader* loader)
 {
-    const auto old_loaded = loaded_;
-    const auto load_radius = active_radius_;
-    const auto retain_radius = active_radius_ + hysteresis_;
-    std::vector<ChunkCoord> next_loaded;
-    next_loaded.reserve(static_cast<std::size_t>((load_radius * 2 + 1) * (load_radius * 2 + 1)));
-    for (std::int32_t z = next_center.z - retain_radius; z <= next_center.z + retain_radius; ++z)
+    last_loaded_.clear();
+    last_unloaded_.clear();
+
+    std::vector<ChunkCoord> centers;
+    centers.reserve(positions.size());
+    for (const auto position : positions)
+        centers.push_back(coordinate_for(position));
+    std::sort(centers.begin(), centers.end(), coordinate_less);
+    centers.erase(std::unique(centers.begin(), centers.end()), centers.end());
+
+    std::vector<ChunkCoord> active;
+    for (const auto center : centers)
+        add_square(active, center, active_radius_);
+    std::sort(active.begin(), active.end(), coordinate_less);
+    active.erase(std::unique(active.begin(), active.end()), active.end());
+
+    auto next_loaded = active;
+    const auto retain_radius =
+        static_cast<std::int64_t>(active_radius_) + static_cast<std::int64_t>(hysteresis_);
+    for (const auto coordinate : loaded_)
     {
-        for (std::int32_t x = next_center.x - retain_radius; x <= next_center.x + retain_radius; ++x)
-        {
-            const ChunkCoord candidate{x, z};
-            if (is_inside(candidate, next_center, load_radius) ||
-                (initialized_ && std::find(old_loaded.begin(), old_loaded.end(), candidate) != old_loaded.end()))
-            {
-                next_loaded.push_back(candidate);
-            }
-        }
+        const auto retained = std::any_of(centers.begin(),
+                                          centers.end(),
+                                          [&](ChunkCoord center)
+                                          { return is_inside(coordinate, center, retain_radius); });
+        if (retained &&
+            !std::binary_search(active.begin(), active.end(), coordinate, coordinate_less))
+            next_loaded.push_back(coordinate);
     }
-    std::sort(next_loaded.begin(), next_loaded.end(), [](ChunkCoord a, ChunkCoord b) {
-        return a.z == b.z ? a.x < b.x : a.z < b.z;
-    });
-    for (const auto coordinate : next_loaded)
+    std::sort(next_loaded.begin(), next_loaded.end(), coordinate_less);
+    next_loaded.erase(std::unique(next_loaded.begin(), next_loaded.end()), next_loaded.end());
+
+    std::set_difference(next_loaded.begin(),
+                        next_loaded.end(),
+                        loaded_.begin(),
+                        loaded_.end(),
+                        std::back_inserter(last_loaded_),
+                        coordinate_less);
+    std::set_difference(loaded_.begin(),
+                        loaded_.end(),
+                        next_loaded.begin(),
+                        next_loaded.end(),
+                        std::back_inserter(last_unloaded_),
+                        coordinate_less);
+
+    if (loader != nullptr)
     {
-        if (std::find(old_loaded.begin(), old_loaded.end(), coordinate) == old_loaded.end())
-        {
-            last_loaded_.push_back(coordinate);
-            if (loader != nullptr)
-                loader->load(coordinate);
-        }
+        for (const auto coordinate : last_loaded_)
+            loader->load(coordinate);
+        for (const auto coordinate : last_unloaded_)
+            loader->unload(coordinate);
     }
-    for (const auto coordinate : old_loaded)
-    {
-        if (std::find(next_loaded.begin(), next_loaded.end(), coordinate) == next_loaded.end())
-        {
-            last_unloaded_.push_back(coordinate);
-            if (loader != nullptr)
-                loader->unload(coordinate);
-        }
-    }
+
     loaded_ = std::move(next_loaded);
-    center_ = next_center;
-    initialized_ = true;
 }
 } // namespace db::sim

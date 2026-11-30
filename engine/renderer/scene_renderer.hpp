@@ -37,17 +37,20 @@ class SceneRenderer final
     struct SceneUniform
     {
         std::array<float, 16> view_projection{};
+        std::array<float, 16> light_view_projection{};
         std::array<float, 4> light_direction{};
         std::array<float, 4> light_color_ambient{};
         std::array<float, 4> camera_position{};
+        std::array<float, 4> shadow_parameters{};
     };
     struct MeshPushConstants
     {
         std::array<float, 16> model{};
         std::array<float, 4> base_color_factor{};
+        std::array<float, 4> material_parameters{};
     };
-    static_assert(sizeof(SceneUniform) == 112);
-    static_assert(sizeof(MeshPushConstants) == 80);
+    static_assert(sizeof(SceneUniform) == 192);
+    static_assert(sizeof(MeshPushConstants) == 96);
 
     struct GpuMesh
     {
@@ -68,6 +71,11 @@ class SceneRenderer final
     bool load_scene_and_upload();
     bool create_sampler_and_descriptors();
     void destroy_descriptors() noexcept;
+    std::array<float, 16> make_view_projection(const FrameSettings& settings,
+                                               VkExtent2D extent,
+                                               std::array<float, 3>& camera_position) const;
+    std::array<float, 16> make_shadow_view_projection(const FrameSettings& settings,
+                                                      VkExtent2D extent) const;
     bool update_uniform(FrameSettings& settings);
     bool record_frame();
     void enter_failure_state(const char* reason) noexcept;
@@ -80,16 +88,23 @@ class SceneRenderer final
     UploadContext upload_context_;
     ImGuiLayer imgui_layer_;
     VkSampler sampler_{VK_NULL_HANDLE};
+    VkSampler shadow_sampler_{VK_NULL_HANDLE};
     VkDescriptorPool descriptor_pool_{VK_NULL_HANDLE};
     std::vector<VkDescriptorSet> descriptor_sets_;
     std::vector<FrameResources> frame_resources_;
     std::vector<GpuMesh> meshes_;
     std::vector<Image> textures_;
+    std::vector<RenderInstance> render_instances_;
+    // Per-swapchain depth images followed by the persistent directional shadow map.
     std::vector<Image> depth_images_;
     std::vector<std::array<float, 4>> material_factors_;
+    std::vector<std::array<float, 4>> material_parameters_;
     std::vector<std::uint32_t> material_texture_indices_;
     std::uint32_t fallback_material_index_{0};
     std::uint32_t acquired_image_index_{0};
+    bool shadow_map_layout_initialized_{false};
+    bool shadow_map_created_{false};
+    bool use_render_instances_{false};
     bool scene_ready_{false};
     bool initialized_{false};
     bool suspended_{false};

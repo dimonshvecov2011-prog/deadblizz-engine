@@ -186,11 +186,14 @@ void ImGuiLayer::build_debug_ui(FrameSettings& settings,
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(14.0F, 14.0F), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(450.0F, 375.0F), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(450.0F, 540.0F), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowBgAlpha(0.86F);
-    if (ImGui::Begin("Deadblizz - M3 scene"))
+    if (ImGui::Begin("Deadblizz - M4 scene"))
     {
         ImGui::Text("FPS: %.1f    Frame: %.2f ms", settings.fps, settings.frame_time_ms);
+        ImGui::SliderInt("Artificial FPS limit", &settings.artificial_fps_limit, 0, 240);
+        ImGui::SameLine();
+        ImGui::TextDisabled("0 = unlimited");
         ImGui::Text("GPU: %s", gpu_name.c_str());
         ImGui::SeparatorText("Camera");
         ImGui::SliderFloat3("Target", settings.camera.target.data(), -25.0F, 25.0F);
@@ -203,7 +206,25 @@ void ImGuiLayer::build_debug_ui(FrameSettings& settings,
         ImGui::SliderFloat3("Direction to light", settings.light.direction.data(), -1.0F, 1.0F);
         ImGui::ColorEdit3("Light color", settings.light.color.data());
         ImGui::SliderFloat("Ambient", &settings.light.ambient_strength, 0.0F, 1.0F);
+        ImGui::SeparatorText("Directional shadows");
+        ImGui::Checkbox("Enabled", &settings.shadows.enabled);
+        ImGui::SliderFloat("Shadow bias", &settings.shadows.bias, 0.0F, 0.02F, "%.5f");
+        ImGui::SliderFloat("Normal offset", &settings.shadows.normal_offset, 0.0F, 0.5F, "%.3f");
+        ImGui::SliderFloat(
+            "Map / fitting extent", &settings.shadows.orthographic_extent, 10.0F, 250.0F);
+        ImGui::Text("Map: %u x %u", ShadowSettings::MAP_SIZE, ShadowSettings::MAP_SIZE);
+        ImGui::SeparatorText("World");
         ImGui::Text("Meshes: %zu    Textures: %zu", mesh_count, texture_count);
+        ImGui::Text("Active chunks: %zu", settings.active_chunks.size());
+        for (std::size_t index = 0; index < settings.active_chunks.size(); ++index)
+        {
+            if (index != 0 && index % 5U != 0U)
+            {
+                ImGui::SameLine();
+            }
+            ImGui::Text(
+                "(%d,%d)", settings.active_chunks[index].x, settings.active_chunks[index].z);
+        }
     }
     ImGui::End();
     ImGui::Render();

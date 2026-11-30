@@ -40,6 +40,8 @@ struct MaterialData
     std::array<float, 4> baseColorFactor{1.0f, 1.0f, 1.0f, 1.0f};
     // Index into SceneData::images, resolved through the glTF texture/image tables.
     std::optional<std::uint32_t> baseColorImage;
+    bool alphaMask{false};
+    float alphaCutoff{0.5f};
 };
 
 struct SceneData

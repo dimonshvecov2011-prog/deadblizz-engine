@@ -9,7 +9,7 @@
 - `deadblizz_assets`: CPU-only glTF 2.0 and image loading into mesh, image and material data.
 - `deadblizz_renderer`: client-only Vulkan 1.3 renderer using SDL3 surfaces, Volk, VMA,
   dynamic rendering and synchronization2.
-- `deadblizz_engine` / `deadblizz`: client-only application, SDL3 platform, camera input and renderer.
+- `deadblizz_engine` / `deadblizz`: client-only application, SDL3 platform, camera input, glTF test chunk loader and renderer.
 - `deadblizz_server`: console-only dedicated server; links only core, simulation and shared game code.
 - `engine/net`: reserved for the future transport/session layer.
 
@@ -39,15 +39,20 @@ the loader rejects assets that contain them instead of silently dropping their d
 
 ## Shared simulation and streaming
 
-`World` is a small ownership boundary around `entt::registry`. Components in `engine/sim/components.hpp`
-are graphics-independent: `Transform`, `PreviousTransform`, `MeshRef` and `Velocity`. `Simulation::tick()`
-runs movement/trajectory systems, updates chunk interest and finally snapshots every current transform into
-`PreviousTransform`. The client passes `alpha = accumulator / FIXED_DELTA_TIME` to its render path and uses
-`interpolate(previous, current, alpha)`; the server never includes a renderer.
+`World` is a small ownership boundary around `entt::registry`. Graphics-independent components
+`Transform`, `PreviousTransform`, `MeshRef` and `Velocity` live in `game/shared/components.hpp`;
+`engine/sim/components.hpp` provides compatibility aliases. `Simulation::tick()` runs a fixed order:
+snapshot current transforms, integrate velocity, apply the deterministic demo trajectory, update chunk
+interest from all entity positions, then advance the tick index. The client passes
+`alpha = accumulator / FIXED_DELTA_TIME` to its render path and uses `interpolate(previous, current, alpha)`;
+the server never includes a renderer.
 
-`ChunkManager` uses square `ChunkCoord` cells, an active radius and a larger hysteresis/retention radius.
-Its deterministic `last_loaded()` and `last_unloaded()` lists are delivered to an `IChunkLoader`, allowing
-client render assets and server simulation data to use different loaders without changing the simulation.
+`ChunkManager` uses square 64 m `ChunkCoord` cells, merges multiple interest positions, and applies an
+active radius plus a larger hysteresis/retention radius. Its deterministic `last_loaded()` and
+`last_unloaded()` lists are delivered to an optional `IChunkLoader`, allowing client assets and server
+simulation data to use different loaders without changing the simulation. The M4 client adapter reads
+the M3 glTF scene as its test template; the headless server can leave the loader unset or register a
+server-specific implementation.
 
 ## Vulkan renderer
 
@@ -59,13 +64,14 @@ when the format supports blitting; anisotropic filtering is enabled when the sel
 it. Each swapchain image has a D32_SFLOAT depth attachment, recreated with the swapchain.
 
 The scene uses Vulkan 1.3 dynamic rendering (no `VkRenderPass` or `VkFramebuffer`) and
-synchronization2. A single material pipeline samples base-color textures and applies a directional
-Lambert term plus ambient light. M4 reserves one 2048×2048 `D32_SFLOAT` directional shadow map with
-orthographic light framing, PCF filtering and adjustable bias/normal offset; resizing/recreation must
-follow the same idle-and-recreate path as swapchain depth images. The renderer
-receives only the native SDL window handle and does not depend on `Application` or `Input`. Shader
-SPIR-V and scene assets are resolved from paths next to the client executable, not from the current
-working directory.
+synchronization2. The public `Renderer` facade delegates to `SceneRenderer`; `ImGuiLayer` owns the
+debug overlay and `CameraController` owns only client-side input-to-camera movement. One material
+pipeline samples base-color textures and applies a directional Lambert term plus ambient light. The M4
+shadow path renders a depth-only directional pass into one 2048×2048 `D32_SFLOAT` sampled depth map,
+fits an orthographic light volume to the camera-visible region, stabilizes it to shadow texels, and
+applies PCF with adjustable bias/normal offset. The renderer receives only the native SDL window handle
+and does not depend on `Application` or `Input`. Shader SPIR-V and scene assets are resolved from paths
+next to the client executable, not from the current working directory.
 
 Dear ImGui is initialized only by the client renderer with the SDL3 and Vulkan backends. It draws a
 debug overlay using dynamic rendering, without docking or multi-viewport mode. Camera movement

@@ -543,6 +543,8 @@ Result<SceneData> load_gltf_scene(const std::filesystem::path& inputPath)
         {
             const auto& source = asset.materials[materialIndex];
             MaterialData material;
+            material.alphaMask = source.alphaMode == fastgltf::AlphaMode::Mask;
+            material.alphaCutoff = static_cast<float>(source.alphaCutoff);
             for (std::size_t channel = 0; channel < 4; ++channel)
                 material.baseColorFactor[channel] =
                     static_cast<float>(source.pbrData.baseColorFactor[channel]);

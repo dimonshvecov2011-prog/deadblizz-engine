@@ -22,6 +22,7 @@ class Pipeline final
     void destroy() noexcept;
 
     [[nodiscard]] VkPipeline handle() const noexcept;
+    [[nodiscard]] VkPipeline shadow_handle() const noexcept;
     [[nodiscard]] VkPipelineLayout layout() const noexcept;
     [[nodiscard]] VkDescriptorSetLayout descriptor_set_layout() const noexcept;
     [[nodiscard]] VkFormat format() const noexcept;
@@ -30,6 +31,7 @@ class Pipeline final
   private:
     VkDevice device_{VK_NULL_HANDLE};
     VkPipeline pipeline_{VK_NULL_HANDLE};
+    VkPipeline shadow_pipeline_{VK_NULL_HANDLE};
     VkPipelineLayout layout_{VK_NULL_HANDLE};
     VkDescriptorSetLayout descriptor_set_layout_{VK_NULL_HANDLE};
     VkFormat format_{VK_FORMAT_UNDEFINED};

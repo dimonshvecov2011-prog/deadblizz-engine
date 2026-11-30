@@ -53,7 +53,10 @@ add_library(deadblizz_sim STATIC
     engine/sim/simulation.cpp
     engine/sim/chunks.cpp
 )
-target_include_directories(deadblizz_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+target_include_directories(deadblizz_sim PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/engine"
+    "${CMAKE_CURRENT_SOURCE_DIR}/game"
+)
 target_link_libraries(deadblizz_sim PUBLIC deadblizz_core EnTT::EnTT)
 
 add_library(deadblizz_game_shared INTERFACE)
@@ -92,6 +95,7 @@ if(DEADBLIZZ_BUILD_CLIENT)
         engine/renderer/scene_renderer.cpp
         engine/renderer/scene_renderer_record.cpp
         engine/renderer/scene_renderer_resources.cpp
+        engine/renderer/scene_renderer_shadow.cpp
         engine/renderer/imgui_layer.cpp
     )
     target_include_directories(deadblizz_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
@@ -113,6 +117,7 @@ if(DEADBLIZZ_BUILD_CLIENT)
         engine/renderer/camera_controller.cpp
         engine/platform/input.cpp
         engine/platform/window.cpp
+        game/client/gltf_test_chunk_loader.cpp
     )
     add_library(Deadblizz::Engine ALIAS deadblizz_engine)
     target_include_directories(deadblizz_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
@@ -122,6 +127,8 @@ if(DEADBLIZZ_BUILD_CLIENT)
             deadblizz_sim
             deadblizz_game_shared
             deadblizz_renderer
+        PRIVATE
+            deadblizz_assets
     )
 
     add_executable(deadblizz game/client/main.cpp)
@@ -131,6 +138,8 @@ if(DEADBLIZZ_BUILD_CLIENT)
     set(_shader_output_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
     set(_vertex_spv "${_shader_output_dir}/scene.vert.spv")
     set(_fragment_spv "${_shader_output_dir}/scene.frag.spv")
+    set(_shadow_vertex_spv "${_shader_output_dir}/shadow.vert.spv")
+    set(_shadow_fragment_spv "${_shader_output_dir}/shadow.frag.spv")
 
     add_custom_command(
         OUTPUT "${_vertex_spv}"
@@ -148,7 +157,28 @@ if(DEADBLIZZ_BUILD_CLIENT)
         DEPENDS "${_shader_source_dir}/scene.frag"
         VERBATIM
     )
-    add_custom_target(deadblizz_shaders DEPENDS "${_vertex_spv}" "${_fragment_spv}")
+    add_custom_command(
+        OUTPUT "${_shadow_vertex_spv}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_shader_output_dir}"
+        COMMAND "${DEADBLIZZ_GLSLC_EXECUTABLE}"
+            "${_shader_source_dir}/shadow.vert" -o "${_shadow_vertex_spv}"
+        DEPENDS "${_shader_source_dir}/shadow.vert"
+        VERBATIM
+    )
+    add_custom_command(
+        OUTPUT "${_shadow_fragment_spv}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_shader_output_dir}"
+        COMMAND "${DEADBLIZZ_GLSLC_EXECUTABLE}"
+            "${_shader_source_dir}/shadow.frag" -o "${_shadow_fragment_spv}"
+        DEPENDS "${_shader_source_dir}/shadow.frag"
+        VERBATIM
+    )
+    add_custom_target(deadblizz_shaders DEPENDS
+        "${_vertex_spv}"
+        "${_fragment_spv}"
+        "${_shadow_vertex_spv}"
+        "${_shadow_fragment_spv}"
+    )
     add_dependencies(deadblizz deadblizz_shaders)
     add_custom_command(TARGET deadblizz POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:deadblizz>/shaders"
@@ -156,6 +186,10 @@ if(DEADBLIZZ_BUILD_CLIENT)
             "${_vertex_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/scene.vert.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${_fragment_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/scene.frag.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_shadow_vertex_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/shadow.vert.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_shadow_fragment_spv}" "$<TARGET_FILE_DIR:deadblizz>/shaders/shadow.frag.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:deadblizz>/assets"
         VERBATIM

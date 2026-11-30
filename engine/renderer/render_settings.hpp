@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <vector>
 
 namespace db::renderer
 {
@@ -30,6 +32,18 @@ struct ShadowSettings
     bool enabled{true};
 };
 
+struct RenderInstance
+{
+    std::uint32_t mesh_id{0};
+    std::array<float, 16> model{};
+};
+
+struct ChunkDisplay
+{
+    std::int32_t x{0};
+    std::int32_t z{0};
+};
+
 struct FrameSettings
 {
     CameraSettings camera{};
@@ -38,5 +52,8 @@ struct FrameSettings
     double fps{0.0};
     double frame_time_ms{0.0};
     int artificial_fps_limit{0};
+    bool use_render_instances{false};
+    std::vector<RenderInstance> render_instances;
+    std::vector<ChunkDisplay> active_chunks;
 };
 } // namespace db::renderer

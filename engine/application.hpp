@@ -1,12 +1,12 @@
 #pragma once
 
+#include "client/gltf_test_chunk_loader.hpp"
 #include "core/timer.hpp"
 #include "platform/input.hpp"
 #include "platform/window.hpp"
 #include "renderer/camera_controller.hpp"
 #include "renderer/render_settings.hpp"
 #include "renderer/renderer.hpp"
-#include "renderer/camera_controller.hpp"
 #include "sim/simulation.hpp"
 
 namespace db
@@ -21,7 +21,7 @@ class Application
     [[nodiscard]] const platform::Input& input() const noexcept;
 
   private:
-    void update(double delta_time);
+    void update();
     void render(double alpha, double frame_delta, double fps);
 
     platform::Window window_;
@@ -29,6 +29,7 @@ class Application
     renderer::CameraController camera_controller_;
     platform::Input input_;
     core::Timer timer_;
+    client::GltfTestChunkLoader chunk_loader_;
     sim::Simulation simulation_;
     renderer::FrameSettings frame_settings_{};
     double accumulator_{0.0};
