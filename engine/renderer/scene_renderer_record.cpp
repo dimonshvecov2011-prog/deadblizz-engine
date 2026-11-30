@@ -178,7 +178,8 @@ bool SceneRenderer::record_frame()
     const VkImageView color_view = swapchain_.image_view(acquired_image_index_);
     VkImageMemoryBarrier2 color_barrier{};
     color_barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-    color_barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    color_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    color_barrier.srcAccessMask = VK_ACCESS_2_NONE;
     color_barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     color_barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
     color_barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -189,7 +190,9 @@ bool SceneRenderer::record_frame()
     color_barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkImageMemoryBarrier2 depth_barrier{};
     depth_barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-    depth_barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    depth_barrier.srcStageMask =
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    depth_barrier.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     depth_barrier.dstStageMask =
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
     depth_barrier.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |

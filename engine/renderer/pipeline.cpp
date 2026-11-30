@@ -202,6 +202,9 @@ bool Pipeline::initialize(VulkanContext& context,
         VkVertexInputAttributeDescription{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
         VkVertexInputAttributeDescription{1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12},
         VkVertexInputAttributeDescription{2, 0, VK_FORMAT_R32G32_SFLOAT, 24}};
+    constexpr std::array shadow_vertex_attributes{
+        VkVertexInputAttributeDescription{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+        VkVertexInputAttributeDescription{2, 0, VK_FORMAT_R32G32_SFLOAT, 24}};
     VkPipelineVertexInputStateCreateInfo vertex_input{};
     vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vertex_input.vertexBindingDescriptionCount = 1;
@@ -209,6 +212,13 @@ bool Pipeline::initialize(VulkanContext& context,
     vertex_input.vertexAttributeDescriptionCount =
         static_cast<std::uint32_t>(vertex_attributes.size());
     vertex_input.pVertexAttributeDescriptions = vertex_attributes.data();
+    VkPipelineVertexInputStateCreateInfo shadow_vertex_input{};
+    shadow_vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    shadow_vertex_input.vertexBindingDescriptionCount = 1;
+    shadow_vertex_input.pVertexBindingDescriptions = &vertex_binding;
+    shadow_vertex_input.vertexAttributeDescriptionCount =
+        static_cast<std::uint32_t>(shadow_vertex_attributes.size());
+    shadow_vertex_input.pVertexAttributeDescriptions = shadow_vertex_attributes.data();
 
     VkPipelineInputAssemblyStateCreateInfo input_assembly{};
     input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -316,7 +326,7 @@ bool Pipeline::initialize(VulkanContext& context,
     shadow_info.pNext = &shadow_rendering;
     shadow_info.stageCount = static_cast<std::uint32_t>(shadow_stages.size());
     shadow_info.pStages = shadow_stages.data();
-    shadow_info.pVertexInputState = &vertex_input;
+    shadow_info.pVertexInputState = &shadow_vertex_input;
     shadow_info.pInputAssemblyState = &input_assembly;
     shadow_info.pViewportState = &viewport_state;
     shadow_info.pRasterizationState = &rasterization;
