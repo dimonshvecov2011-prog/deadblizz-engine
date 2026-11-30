@@ -50,7 +50,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }} --parallel
 
       - name: Run simulation tests
-        run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure
+        run: ctest --test-dir build/${{ matrix.preset }} --build-config ${{ matrix.preset == 'debug' && 'Debug' || 'Release' }} --output-on-failure
 
   server-only:
     name: Ubuntu / server-only
