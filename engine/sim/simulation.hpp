@@ -1,10 +1,15 @@
 #pragma once
 
 #include "sim/chunks.hpp"
+#include "sim/physics_world.hpp"
 #include "sim/tick_rate.hpp"
 #include "sim/world.hpp"
+
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <unordered_map>
+#include <vector>
 
 namespace db::sim
 {
@@ -25,24 +30,31 @@ interpolate(const PreviousTransform& previous, const Transform& current, float a
              blend(previous.value.scale.z, current.scale.z)}};
 }
 
-class Simulation
+class Simulation final
 {
   public:
     Simulation();
-    void reset() noexcept;
-    void tick() noexcept;
+    void reset();
+    void tick();
+    [[nodiscard]] bool tick(const InputCommand& command);
+    void fixed_update()
+    {
+        tick();
+    }
+    [[nodiscard]] bool fixed_update(const InputCommand& command)
+    {
+        return tick(command);
+    }
     void set_chunk_loader(IChunkLoader* loader) noexcept
     {
         chunk_loader_ = loader;
     }
-    void fixed_update() noexcept
-    {
-        tick();
-    }
+
     [[nodiscard]] std::uint64_t tick_count() const noexcept
     {
         return tick_count_;
     }
+    [[nodiscard]] std::uint64_t state_hash() const noexcept;
     [[nodiscard]] World& world() noexcept
     {
         return world_;
@@ -59,13 +71,33 @@ class Simulation
     {
         return chunks_;
     }
+    [[nodiscard]] PhysicsWorld& physics() noexcept
+    {
+        return physics_;
+    }
+    [[nodiscard]] const PhysicsWorld& physics() const noexcept
+    {
+        return physics_;
+    }
+    [[nodiscard]] World::Entity player_entity() const noexcept
+    {
+        return player_entity_;
+    }
+    [[nodiscard]] std::size_t chunk_entity_count(ChunkCoord coordinate) const noexcept;
 
   private:
-    void spawn_demo_entities();
+    void spawn_player();
+    void load_chunk_content(ChunkCoord coordinate);
+    void unload_chunk_content(ChunkCoord coordinate);
+    void update_chunk_lifecycle();
 
     World world_;
+    PhysicsWorld physics_;
     ChunkManager chunks_;
     IChunkLoader* chunk_loader_{nullptr};
+    World::Entity player_entity_{};
+    std::unordered_map<ChunkCoord, std::vector<World::Entity>, ChunkCoordHash> chunk_entities_;
+    InputCommand last_command_{};
     std::uint64_t tick_count_{0};
 };
 } // namespace db::sim

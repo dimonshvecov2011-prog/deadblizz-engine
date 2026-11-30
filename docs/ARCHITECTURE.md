@@ -3,19 +3,21 @@
 ## Targets and module boundaries
 
 - `deadblizz_core`: logging and timing; no window system or renderer dependencies.
-- `deadblizz_sim`: shared deterministic EnTT ECS simulation, advanced only through fixed ticks;
-  owns `World`, transform snapshots, systems and chunk streaming.
-- `deadblizz_game_shared`: common game constants and rules used by both executables.
+- `deadblizz_sim`: headless EnTT ECS simulation, fixed-tick systems, Jolt Physics, player controller,
+  transform snapshots and chunk streaming.
+- `deadblizz_game_shared`: common components, `InputCommand`, game rules and physics constants used by
+  both executables.
 - `deadblizz_assets`: CPU-only glTF 2.0 and image loading into mesh, image and material data.
-- `deadblizz_renderer`: client-only Vulkan 1.3 renderer using SDL3 surfaces, Volk, VMA,
-  dynamic rendering and synchronization2.
-- `deadblizz_engine` / `deadblizz`: client-only application, SDL3 platform, camera input, glTF test chunk loader and renderer.
+- `deadblizz_renderer`: client-only Vulkan 1.3 renderer using SDL3 surfaces, Volk, VMA, dynamic
+  rendering and synchronization2.
+- `deadblizz_engine` / `deadblizz`: client-only application, SDL3 platform, camera follow/zoom, glTF
+  test-scene loader and renderer.
 - `deadblizz_server`: console-only dedicated server; links only core, simulation and shared game code.
 - `engine/net`: reserved for the future transport/session layer.
 
 The dedicated server must not link SDL3, Vulkan, ImGui, `deadblizz_engine`, platform or renderer targets.
 Configure with `-DDEADBLIZZ_BUILD_CLIENT=OFF` to omit the client vcpkg feature and its SDL/Vulkan/ImGui
-dependencies. The headless target still links EnTT and can run the same simulation as the client.
+dependencies. The headless target still links EnTT and Jolt and runs the same simulation as the client.
 Client rendering consumes simulation state and is not allowed to advance the simulation.
 
 ## Header and dependency rules
@@ -27,32 +29,53 @@ adapter. Vulkan headers and loader code belong only to `engine/renderer`.
 
 `engine/assets` MUST NOT depend on SDL, Vulkan, ImGui, VMA or renderer types. It uses fastgltf and
 stb_image to decode a glTF 2.0 scene into CPU-owned `MeshData`, `ImageData` and `MaterialData`.
-It is suitable for future non-rendering consumers such as server-side asset inspection. The
-renderer owns all GPU allocation, staging uploads, image views, mipmaps, samplers, descriptors and
+The renderer owns all GPU allocation, staging uploads, image views, mipmaps, samplers, descriptors and
 per-frame uniform buffers; it consumes the CPU structures but does not move graphics dependencies
 back into `engine/assets`.
 
-M3 loads static glTF 2.0 triangle primitives with positions, normals (generated when absent),
+The loader handles static glTF 2.0 triangle primitives with positions, normals (generated when absent),
 `TEXCOORD_0`, base-color factors and base-color images. Skinning, animation, morph targets/weights,
-nonzero base-color texture-coordinate selectors and `KHR_texture_transform` are not implemented;
-the loader rejects assets that contain them instead of silently dropping their data.
+nonzero base-color texture-coordinate selectors and `KHR_texture_transform` are not implemented; the
+loader rejects assets that contain them instead of silently dropping their data.
 
-## Shared simulation and streaming
+## Shared simulation, physics and streaming
 
-`World` is a small ownership boundary around `entt::registry`. Graphics-independent components
-`Transform`, `PreviousTransform`, `MeshRef` and `Velocity` live in `game/shared/components.hpp`;
-`engine/sim/components.hpp` provides compatibility aliases. `Simulation::tick()` runs a fixed order:
-snapshot current transforms, integrate velocity, apply the deterministic demo trajectory, update chunk
-interest from all entity positions, then advance the tick index. The client passes
-`alpha = accumulator / FIXED_DELTA_TIME` to its render path and uses `interpolate(previous, current, alpha)`;
-the server never includes a renderer.
+`World` is a small ownership boundary around `entt::registry`. `Transform`, `PreviousTransform`,
+`MeshRef`, `Velocity`, `Collider`, `StaticBody`, `PlayerControlled` and `InputCommand` live in
+`game/shared/components.hpp`; `engine/sim/components.hpp` provides compatibility aliases.
+`Simulation` is advanced only by a tick-stamped shared `InputCommand`. Commands carry the tick number,
+world-space X/Z movement, `aim_yaw`, and button bits. Out-of-order or future commands are rejected.
+Neither `engine/sim` nor `game/shared` knows about SDL or client input devices.
+
+`PhysicsWorld` is an implementation detail of `engine/sim`; its public header hides Jolt with PImpl.
+For entities with `Collider` and `StaticBody`, it creates/removes Jolt static bodies and reconciles
+those bodies with ECS lifetime. The player has a `Collider` and `PlayerControlled`; Jolt
+`CharacterVirtual` uses the component's capsule radius and height, accelerates over the ground plane,
+slides along collision surfaces and is synchronized back into `Transform`. Gravity is applied explicitly
+to the virtual character. The player dimensions, speed, acceleration, gravity, jump speed and slope
+limit are constants in `game/shared/game_rules.hpp`.
+
+Physics runs synchronously as part of the 60 Hz simulation tick, with Jolt's single-thread job system;
+there is no physics thread by default. The vcpkg overlay builds the pinned Jolt version with
+`CROSS_PLATFORM_DETERMINISTIC=ON` (`JPH_CROSS_PLATFORM_DETERMINISTIC`). This improves repeatability,
+but deterministic results still depend on identical API call order and build/runtime conditions; it is
+not a promise of bit-identical results across every architecture or compiler. Broadphase query ordering
+can also differ. CTest therefore replays the same command sequence twice in one process and compares
+simulation-state hashes on the current build/platform.
+
+The test scene's ground and crate ECS entities have box colliders. Each active 64 m chunk creates its
+own ground and crate entities/bodies; when the chunk unloads, those entities are destroyed and the next
+physics reconciliation removes their Jolt bodies. The player capsule is an original procedural glTF
+mesh (mesh ID 2) with dimensions matching the shared player constants. The client samples keyboard and
+mouse once for each fixed tick, raycasts the camera cursor through the ground plane into `aim_yaw`, and
+submits the command. The camera follows the player's interpolated world position; the mouse wheel
+zooms by changing camera distance and height together. WASD controls player movement, not camera
+translation.
 
 `ChunkManager` uses square 64 m `ChunkCoord` cells, merges multiple interest positions, and applies an
 active radius plus a larger hysteresis/retention radius. Its deterministic `last_loaded()` and
-`last_unloaded()` lists are delivered to an optional `IChunkLoader`, allowing client assets and server
-simulation data to use different loaders without changing the simulation. The M4 client adapter reads
-the M3 glTF scene as its test template; the headless server can leave the loader unset or register a
-server-specific implementation.
+`last_unloaded()` lists are delivered to an optional `IChunkLoader`; the headless server may leave the
+loader unset.
 
 ## Vulkan renderer
 
@@ -65,7 +88,7 @@ it. Each swapchain image has a D32_SFLOAT depth attachment, recreated with the s
 
 The scene uses Vulkan 1.3 dynamic rendering (no `VkRenderPass` or `VkFramebuffer`) and
 synchronization2. The public `Renderer` facade delegates to `SceneRenderer`; `ImGuiLayer` owns the
-debug overlay and `CameraController` owns only client-side input-to-camera movement. One material
+debug overlay and `CameraController` owns client-only player-follow and wheel zoom. One material
 pipeline samples base-color textures and applies a directional Lambert term plus ambient light. The M4
 shadow path renders a depth-only directional pass into one 2048×2048 `D32_SFLOAT` sampled depth map,
 fits an orthographic light volume to the camera-visible region, stabilizes it to shadow texels, and
@@ -74,15 +97,18 @@ and does not depend on `Application` or `Input`. Shader SPIR-V and scene assets 
 next to the client executable, not from the current working directory.
 
 Dear ImGui is initialized only by the client renderer with the SDL3 and Vulkan backends. It draws a
-debug overlay using dynamic rendering, without docking or multi-viewport mode. Camera movement
-(WASD and mouse wheel) belongs to the client-side `CameraController` and must not be put in `engine/sim`.
-On Linux the SDL3 client is configured with both X11 and Wayland support.
+debug overlay using dynamic rendering, without docking or multi-viewport mode. SDL3 client support is
+configured for both X11 and Wayland on Linux.
 
-## Simulation timing
+## Simulation timing and tests
 
 `db::sim::TICK_RATE` is 60 Hz and `FIXED_DELTA_TIME` is its fixed step. The client accumulates
-wall-clock frame time, performs zero or more fixed simulation updates, and calls `render(alpha)` once
-per frame with `alpha = accumulator / FIXED_DELTA_TIME` for interpolation. The server advances the
-same `Simulation` on a steady-clock 60 Hz schedule and logs its tick count, ECS entity count and
-active chunk count once per second. `DEADBLIZZ_BUILD_TESTS` adds Catch2/CTest tests for determinism,
-chunk hysteresis and interpolation.
+wall-clock frame time, builds one `InputCommand` per fixed update, and calls `render(alpha)` once per
+frame with `alpha = accumulator / FIXED_DELTA_TIME` for interpolation. The player uses the same
+`PreviousTransform` snapshot/interpolation mechanism as other rendered entities. The server advances
+the same `Simulation` on a steady-clock schedule, supplies a deterministic scripted bot command and
+logs player position once per second. It remains headless and has no SDL/Vulkan/ImGui dependency.
+
+`DEADBLIZZ_BUILD_TESTS` adds Catch2/CTest coverage for repeated command-stream state hashes in one
+process, crate collision, chunk unload removing static physics bodies, transform interpolation and
+chunk hysteresis/load-unload behavior.

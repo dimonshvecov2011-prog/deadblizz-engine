@@ -137,32 +137,77 @@ def create_box(builder: BufferBuilder) -> dict:
             }, "indices": builder.add(indices, "H", 5123, "SCALAR", 34963), "material": 1}
 
 
+def create_capsule(builder: BufferBuilder) -> dict:
+    radius = 0.4
+    half_cylinder = 0.5
+    hemisphere_segments = 8
+    radial_segments = 16
+    rings: list[tuple[float, float, float, float]] = []
+    for step in range(hemisphere_segments + 1):
+        angle = (math.pi * 0.5) * step / hemisphere_segments
+        rings.append((half_cylinder + radius * math.cos(angle), radius * math.sin(angle),
+                      math.cos(angle), math.sin(angle)))
+    for step in range(hemisphere_segments + 1):
+        angle = (math.pi * 0.5) + (math.pi * 0.5) * step / hemisphere_segments
+        rings.append((-half_cylinder + radius * math.cos(angle), radius * math.sin(angle),
+                      math.cos(angle), math.sin(angle)))
+
+    positions, normals, uvs, indices = [], [], [], []
+    for ring_index, (y, ring_radius, normal_y, normal_radius) in enumerate(rings):
+        for segment in range(radial_segments):
+            phi = 2.0 * math.pi * segment / radial_segments
+            nx, nz = math.cos(phi), math.sin(phi)
+            positions.extend([ring_radius * nx, y, ring_radius * nz])
+            normals.extend([normal_radius * nx, normal_y, normal_radius * nz])
+            uvs.extend([segment / radial_segments, ring_index / (len(rings) - 1)])
+
+    for ring_index in range(len(rings) - 1):
+        for segment in range(radial_segments):
+            next_segment = (segment + 1) % radial_segments
+            a = ring_index * radial_segments + segment
+            b = ring_index * radial_segments + next_segment
+            c = (ring_index + 1) * radial_segments + segment
+            d = (ring_index + 1) * radial_segments + next_segment
+            indices.extend([a, b, c, b, d, c])
+
+    return {"attributes": {
+                "POSITION": builder.add(positions, "f", 5126, "VEC3", 34962,
+                                        minimum=[-radius, -half_cylinder - radius, -radius],
+                                        maximum=[radius, half_cylinder + radius, radius]),
+                "NORMAL": builder.add(normals, "f", 5126, "VEC3", 34962),
+                "TEXCOORD_0": builder.add(uvs, "f", 5126, "VEC2", 34962,
+                                           minimum=[0, 0], maximum=[1, 1]),
+            }, "indices": builder.add(indices, "H", 5123, "SCALAR", 34963), "material": 2}
+
+
 def main() -> None:
     make_ground_texture()
     make_crate_texture()
     builder = BufferBuilder()
     plane = create_plane(builder)
     box = create_box(builder)
+    capsule = create_capsule(builder)
     (OUT / "m3_test_scene.bin").write_bytes(builder.data)
 
     document = {
         "asset": {"version": "2.0", "generator": "generate_m3_test_scene.py (original procedural asset)"},
         "scene": 0,
-        "scenes": [{"name": "M3 Ground and Crates", "nodes": [0, 1, 2, 3, 4, 5]}],
+        "scenes": [{"name": "M3/M5 Physics Test Scene", "nodes": [0, 1, 2]}],
         "nodes": [
             {"name": "Textured Ground", "mesh": 0},
-            {"name": "Crate Small West", "mesh": 1, "translation": [-3.2, 0.45, -1.7], "scale": [1.2, 0.9, 1.0]},
-            {"name": "Crate West Stack Base", "mesh": 1, "translation": [-1.1, 0.55, -2.0], "scale": [1.15, 1.1, 1.05]},
-            {"name": "Crate West Stack Top", "mesh": 1, "translation": [-1.1, 1.62, -2.0], "scale": [0.88, 1.0, 0.9]},
-            {"name": "Crate East", "mesh": 1, "translation": [2.4, 0.65, -1.5], "scale": [1.35, 1.3, 1.25]},
-            {"name": "Crate South", "mesh": 1, "translation": [3.7, 0.4, 2.4], "scale": [0.95, 0.8, 0.95]},
+            {"name": "Crate Prototype", "mesh": 1},
+            {"name": "Player Capsule", "mesh": 2},
         ],
-        "meshes": [{"name": "Ground Plane", "primitives": [plane]}, {"name": "Hard-Edged Box Crate", "primitives": [box]}],
+        "meshes": [{"name": "Ground Plane", "primitives": [plane]},
+                   {"name": "Hard-Edged Box Crate", "primitives": [box]},
+                   {"name": "Player Capsule", "primitives": [capsule]}],
         "materials": [
             {"name": "Moss and Earth Ground", "pbrMetallicRoughness": {
                 "baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.95}},
             {"name": "Procedural Timber Crate", "pbrMetallicRoughness": {
                 "baseColorTexture": {"index": 1}, "metallicFactor": 0.0, "roughnessFactor": 0.82}},
+            {"name": "Player Blue", "pbrMetallicRoughness": {
+                "baseColorFactor": [0.18, 0.44, 0.88, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.55}},
         ],
         "textures": [{"sampler": 0, "source": 0}, {"sampler": 0, "source": 1}],
         "images": [{"uri": "m3_ground.png", "name": "Procedural Ground Texture"},

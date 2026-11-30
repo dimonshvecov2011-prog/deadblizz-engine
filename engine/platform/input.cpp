@@ -14,7 +14,13 @@ void Input::process_event(const Event& event) noexcept
         const SDL_Scancode scancode = event.native.key.scancode;
         if (scancode > SDL_SCANCODE_UNKNOWN && scancode < SDL_SCANCODE_COUNT)
         {
-            keys_[static_cast<std::size_t>(scancode)] = event.native.type == SDL_EVENT_KEY_DOWN;
+            const auto index = static_cast<std::size_t>(scancode);
+            const bool down = event.native.type == SDL_EVENT_KEY_DOWN;
+            if (down && !keys_[index])
+            {
+                pressed_keys_[index] = true;
+            }
+            keys_[index] = down;
         }
         break;
     }
@@ -47,6 +53,7 @@ void Input::process_event(const Event& event) noexcept
     }
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         keys_.fill(false);
+        pressed_keys_.fill(false);
         mouse_buttons_ = 0;
         mouse_wheel_y_ = 0.0F;
         break;
@@ -62,6 +69,18 @@ bool Input::key_down(SDL_Scancode scancode) const noexcept
         return false;
     }
     return keys_[static_cast<std::size_t>(scancode)];
+}
+
+bool Input::consume_key_pressed(SDL_Scancode scancode) noexcept
+{
+    if (scancode <= SDL_SCANCODE_UNKNOWN || scancode >= SDL_SCANCODE_COUNT)
+    {
+        return false;
+    }
+    const auto index = static_cast<std::size_t>(scancode);
+    const bool pressed = pressed_keys_[index];
+    pressed_keys_[index] = false;
+    return pressed;
 }
 
 bool Input::mouse_button_down(std::uint8_t button) const noexcept

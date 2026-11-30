@@ -77,7 +77,7 @@ jobs:
         run: ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Configure headless build
-        run: cmake -S . -B build/server-only -DCMAKE_BUILD_TYPE=Release -DDEADBLIZZ_BUILD_CLIENT=OFF
+        run: cmake -S . -B build/server-only -DCMAKE_BUILD_TYPE=Release -DDEADBLIZZ_BUILD_CLIENT=OFF -DVCPKG_OVERLAY_PORTS=cmake/vcpkg-overlays
 
       - name: Build headless server
         run: cmake --build build/server-only --target deadblizz_server deadblizz_sim_tests --parallel

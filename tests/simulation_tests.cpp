@@ -1,8 +1,12 @@
 #include "shared/components.hpp"
+#include "shared/game_rules.hpp"
 #include "sim/simulation.hpp"
+
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -13,6 +17,7 @@ struct TestLoader final : db::sim::IChunkLoader
 {
     std::vector<db::sim::ChunkCoord> loaded;
     std::vector<db::sim::ChunkCoord> unloaded;
+
     void load(db::sim::ChunkCoord coordinate) override
     {
         loaded.push_back(coordinate);
@@ -22,6 +27,40 @@ struct TestLoader final : db::sim::IChunkLoader
         unloaded.push_back(coordinate);
     }
 };
+
+std::uint64_t run_replay()
+{
+    db::sim::Simulation simulation;
+    constexpr std::uint64_t REPLAY_TICKS = 360;
+    for (std::uint64_t tick = 0; tick < REPLAY_TICKS; ++tick)
+    {
+        db::game::InputCommand command{};
+        command.tick = tick;
+        const auto phase = tick % 180;
+        command.move_x = phase < 60 ? 1.0F : (phase < 120 ? 0.0F : -1.0F);
+        command.move_z = phase < 60 ? 0.0F : (phase < 120 ? 1.0F : 0.0F);
+        command.aim_yaw = static_cast<float>(tick) * 0.013F;
+        if (tick % 120 == 1)
+        {
+            command.buttons = static_cast<std::uint8_t>(db::game::InputButton::Jump);
+        }
+        REQUIRE(simulation.tick(command));
+    }
+    REQUIRE(simulation.tick_count() == REPLAY_TICKS);
+    return simulation.state_hash();
+}
+
+bool contains_chunk(const std::vector<db::sim::ChunkCoord>& chunks, db::sim::ChunkCoord target)
+{
+    for (const auto coordinate : chunks)
+    {
+        if (coordinate == target)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 } // namespace
 
 TEST_CASE("shared game components are available through the simulation API")
@@ -30,39 +69,11 @@ TEST_CASE("shared game components are available through the simulation API")
     STATIC_REQUIRE((std::is_same_v<db::game::PreviousTransform, db::sim::PreviousTransform>));
     STATIC_REQUIRE((std::is_same_v<db::game::MeshRef, db::sim::MeshRef>));
     STATIC_REQUIRE((std::is_same_v<db::game::Velocity, db::sim::Velocity>));
+    STATIC_REQUIRE((std::is_same_v<db::game::Collider, db::sim::Collider>));
+    STATIC_REQUIRE((std::is_same_v<db::game::InputCommand, db::sim::InputCommand>));
 }
 
-TEST_CASE("simulation demo is deterministic")
-{
-    db::sim::Simulation first;
-    db::sim::Simulation second;
-    for (int i = 0; i < 120; ++i)
-    {
-        first.tick();
-        second.tick();
-    }
-
-    REQUIRE(first.tick_count() == 120);
-    REQUIRE(first.world().entity_count() == 3);
-    REQUIRE(second.world().entity_count() == first.world().entity_count());
-    const auto first_view = first.world().view<db::game::Transform, db::game::PreviousTransform>();
-    const auto second_view =
-        second.world().view<db::game::Transform, db::game::PreviousTransform>();
-    auto first_it = first_view.begin();
-    auto second_it = second_view.begin();
-    for (; first_it != first_view.end(); ++first_it, ++second_it)
-    {
-        const auto& first_transform = first.world().get<db::game::Transform>(*first_it);
-        const auto& second_transform = second.world().get<db::game::Transform>(*second_it);
-        const auto& first_previous = first.world().get<db::game::PreviousTransform>(*first_it);
-        const auto& second_previous = second.world().get<db::game::PreviousTransform>(*second_it);
-        REQUIRE(first_transform.position == second_transform.position);
-        REQUIRE(first_previous.value.position == second_previous.value.position);
-    }
-    REQUIRE(second_it == second_view.end());
-}
-
-TEST_CASE("World tracks live entities and exposes shared component access")
+TEST_CASE("World tracks live entities and supports empty tag components")
 {
     db::sim::World world;
     REQUIRE(world.entity_count() == 0);
@@ -71,52 +82,150 @@ TEST_CASE("World tracks live entities and exposes shared component access")
     REQUIRE(world.entity_count() == 1);
     auto& transform = world.emplace<db::game::Transform>(
         entity, db::game::Transform{{1.0F, 2.0F, 3.0F}, {}, {1.0F, 1.0F, 1.0F}});
+    world.emplace<db::game::StaticBody>(entity);
     REQUIRE((transform.position == db::game::Vec3{1.0F, 2.0F, 3.0F}));
     REQUIRE((world.get<db::sim::Transform>(entity).position == db::sim::Vec3{1.0F, 2.0F, 3.0F}));
+    REQUIRE(world.has<db::game::StaticBody>(entity));
 
     world.destroy(entity);
     REQUIRE(world.entity_count() == 0);
 }
 
-TEST_CASE("simulation snapshots transforms before each update for interpolation")
+TEST_CASE("identical tick-stamped commands replay to the same hash in one process")
+{
+    db::sim::Simulation invalid_command_simulation;
+    db::game::InputCommand out_of_order{};
+    out_of_order.tick = 1;
+    const auto initial_hash = invalid_command_simulation.state_hash();
+    REQUIRE_FALSE(invalid_command_simulation.tick(out_of_order));
+    REQUIRE(invalid_command_simulation.tick_count() == 0);
+    REQUIRE(invalid_command_simulation.state_hash() == initial_hash);
+
+    db::game::InputCommand non_finite_command{};
+    non_finite_command.move_z = std::numeric_limits<float>::quiet_NaN();
+    REQUIRE_FALSE(invalid_command_simulation.tick(non_finite_command));
+    REQUIRE(invalid_command_simulation.tick_count() == 0);
+    REQUIRE(invalid_command_simulation.state_hash() == initial_hash);
+
+    const auto first_hash = run_replay();
+    const auto second_hash = run_replay();
+    REQUIRE(first_hash == second_hash);
+}
+
+TEST_CASE("CharacterVirtual stops at a static scene crate")
 {
     db::sim::Simulation simulation;
-    db::sim::World::Entity entity{};
-    for (const auto candidate : simulation.world().view<db::game::Transform, db::game::MeshRef>())
+    const auto player = simulation.player_entity();
+    auto& transform = simulation.world().get<db::game::Transform>(player);
+    transform.position = {2.4F, db::game::PLAYER_CAPSULE_HEIGHT * 0.5F, 4.0F};
+    simulation.world().get<db::game::PreviousTransform>(player).value = transform;
+
+    constexpr std::uint64_t TEST_TICKS = 180;
+    for (std::uint64_t tick = 0; tick < TEST_TICKS; ++tick)
     {
-        if (simulation.world().get<db::game::MeshRef>(candidate).mesh_id == 0)
-        {
-            entity = candidate;
-            break;
-        }
+        db::game::InputCommand command{};
+        command.tick = tick;
+        command.move_z = -1.0F;
+        command.aim_yaw = 3.14159265F;
+        REQUIRE(simulation.tick(command));
     }
 
-    const float one_tick_distance = 0.5F * static_cast<float>(db::sim::FIXED_DELTA_TIME);
-    simulation.tick();
-    const auto& previous_after_first_tick =
-        simulation.world().get<db::game::PreviousTransform>(entity);
-    const auto& current_after_first_tick = simulation.world().get<db::game::Transform>(entity);
-    REQUIRE((previous_after_first_tick.value.position == db::game::Vec3{0.0F, 0.0F, 0.0F}));
-    REQUIRE((current_after_first_tick.position == db::game::Vec3{one_tick_distance, 0.0F, 0.0F}));
-    REQUIRE(
-        (db::sim::interpolate(previous_after_first_tick, current_after_first_tick, 0.5F).position ==
-         db::game::Vec3{one_tick_distance * 0.5F, 0.0F, 0.0F}));
+    const auto& position = simulation.world().get<db::game::Transform>(player).position;
+    REQUIRE(position.y > 0.65F);
+    REQUIRE(position.z > -0.8F);
+    REQUIRE(position.z < -0.2F);
+    REQUIRE(simulation.physics().character_count() == 1);
+}
 
+TEST_CASE("Jolt refreshes a static body after its ECS transform changes")
+{
+    db::sim::World world;
+    db::sim::PhysicsWorld physics;
+
+    const auto ground = world.create();
+    world.emplace<db::game::Transform>(
+        ground, db::game::Transform{{0.0F, -0.1F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}});
+    world.emplace<db::game::Collider>(
+        ground, db::game::Collider{db::game::ColliderShape::Box, {50.0F, 0.1F, 50.0F}, 0.0F, 0.0F});
+    world.emplace<db::game::StaticBody>(ground);
+
+    const auto crate = world.create();
+    world.emplace<db::game::Transform>(
+        crate, db::game::Transform{{20.0F, 0.5F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}});
+    world.emplace<db::game::Collider>(
+        crate, db::game::Collider{db::game::ColliderShape::Box, {0.5F, 0.5F, 0.5F}, 0.0F, 0.0F});
+    world.emplace<db::game::StaticBody>(crate);
+
+    const auto player = world.create();
+    world.emplace<db::game::Transform>(
+        player, db::game::Transform{{0.0F, 0.9F, 0.0F}, {}, {1.0F, 1.0F, 1.0F}});
+    world.emplace<db::game::Collider>(player,
+                                      db::game::Collider{db::game::ColliderShape::Capsule,
+                                                         {},
+                                                         db::game::PLAYER_CAPSULE_RADIUS,
+                                                         db::game::PLAYER_CAPSULE_HEIGHT});
+    world.emplace<db::game::PlayerControlled>(player);
+
+    db::game::InputCommand command{};
+    physics.step(world, command, static_cast<float>(db::sim::FIXED_DELTA_TIME));
+    REQUIRE(physics.static_body_count() == 2);
+    world.get<db::game::Transform>(crate).position.x = 3.0F;
+
+    for (std::uint64_t tick = 1; tick <= 120; ++tick)
+    {
+        command.tick = tick;
+        command.move_x = 1.0F;
+        physics.step(world, command, static_cast<float>(db::sim::FIXED_DELTA_TIME));
+    }
+
+    const auto& position = world.get<db::game::Transform>(player).position;
+    REQUIRE(position.x > 1.0F);
+    REQUIRE(position.x < 2.4F);
+    REQUIRE(position.y > 0.65F);
+}
+
+TEST_CASE("unloading a chunk removes its ECS colliders and Jolt static bodies")
+{
+    db::sim::Simulation simulation;
     simulation.tick();
+    constexpr std::size_t COLLIDERS_PER_CHUNK = 6;
+    REQUIRE(simulation.chunk_entity_count({0, 0}) == COLLIDERS_PER_CHUNK);
+    REQUIRE(simulation.physics().static_body_count() ==
+            simulation.chunks().active_count() * COLLIDERS_PER_CHUNK);
+
+    constexpr std::uint64_t TRAVEL_TICKS = 3000;
+    for (std::uint64_t tick = 1; tick <= TRAVEL_TICKS; ++tick)
+    {
+        db::game::InputCommand command{};
+        command.tick = tick;
+        command.move_x = 1.0F;
+        command.aim_yaw = 1.57079633F;
+        REQUIRE(simulation.tick(command));
+    }
+
+    REQUIRE_FALSE(contains_chunk(simulation.chunks().loaded(), {0, 0}));
+    REQUIRE(simulation.chunk_entity_count({0, 0}) == 0);
+    REQUIRE(simulation.physics().static_body_count() ==
+            simulation.chunks().active_count() * COLLIDERS_PER_CHUNK);
+}
+
+TEST_CASE("simulation snapshots player transforms before each fixed tick")
+{
+    db::sim::Simulation simulation;
+    const auto entity = simulation.player_entity();
+    const auto initial = simulation.world().get<db::game::Transform>(entity);
+    db::game::InputCommand command{};
+    command.tick = 0;
+    command.move_x = 1.0F;
+    REQUIRE(simulation.tick(command));
+
     const auto& previous = simulation.world().get<db::game::PreviousTransform>(entity);
     const auto& current = simulation.world().get<db::game::Transform>(entity);
-    REQUIRE((previous.value.position == db::game::Vec3{one_tick_distance, 0.0F, 0.0F}));
-    REQUIRE((current.position ==
-             db::game::Vec3{one_tick_distance * 2.0F, std::sin(0.05F) * 0.25F, 0.0F}));
-
-    const auto at_previous = db::sim::interpolate(previous, current, 0.0F);
-    const auto at_current = db::sim::interpolate(previous, current, 1.0F);
-    const auto before_previous = db::sim::interpolate(previous, current, -1.0F);
-    const auto after_current = db::sim::interpolate(previous, current, 2.0F);
-    REQUIRE(at_previous.position == previous.value.position);
-    REQUIRE(at_current.position == current.position);
-    REQUIRE(before_previous.position == previous.value.position);
-    REQUIRE(after_current.position == current.position);
+    REQUIRE(previous.value.position == initial.position);
+    REQUIRE(db::sim::interpolate(previous, current, 0.0F).position == previous.value.position);
+    REQUIRE(db::sim::interpolate(previous, current, 1.0F).position == current.position);
+    REQUIRE(db::sim::interpolate(previous, current, -1.0F).position == previous.value.position);
+    REQUIRE(db::sim::interpolate(previous, current, 2.0F).position == current.position);
 }
 
 TEST_CASE("chunk manager retains boundary chunks during hysteresis")
