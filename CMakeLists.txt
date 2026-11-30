@@ -65,6 +65,7 @@ target_link_libraries(deadblizz_server PRIVATE deadblizz_core deadblizz_sim dead
 if(DEADBLIZZ_BUILD_CLIENT)
     add_library(deadblizz_renderer STATIC
         engine/renderer/vulkan_context.cpp
+        engine/renderer/vulkan_context_device.cpp
         engine/renderer/swapchain.cpp
         engine/renderer/frame_context.cpp
         engine/renderer/pipeline.cpp
@@ -72,6 +73,10 @@ if(DEADBLIZZ_BUILD_CLIENT)
         engine/renderer/image.cpp
         engine/renderer/upload_context.cpp
         engine/renderer/renderer.cpp
+        engine/renderer/scene_renderer.cpp
+        engine/renderer/scene_renderer_record.cpp
+        engine/renderer/scene_renderer_resources.cpp
+        engine/renderer/imgui_layer.cpp
     )
     target_include_directories(deadblizz_renderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
     target_link_libraries(deadblizz_renderer
@@ -89,6 +94,7 @@ if(DEADBLIZZ_BUILD_CLIENT)
 
     add_library(deadblizz_engine STATIC
         engine/application.cpp
+        engine/renderer/camera_controller.cpp
         engine/platform/input.cpp
         engine/platform/window.cpp
     )

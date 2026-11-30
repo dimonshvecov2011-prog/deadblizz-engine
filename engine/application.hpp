@@ -3,6 +3,7 @@
 #include "core/timer.hpp"
 #include "platform/input.hpp"
 #include "platform/window.hpp"
+#include "renderer/camera_controller.hpp"
 #include "renderer/render_settings.hpp"
 #include "renderer/renderer.hpp"
 #include "sim/simulation.hpp"
@@ -24,6 +25,7 @@ class Application
 
     platform::Window window_;
     renderer::Renderer renderer_;
+    renderer::CameraController camera_controller_;
     platform::Input input_;
     core::Timer timer_;
     sim::Simulation simulation_;
