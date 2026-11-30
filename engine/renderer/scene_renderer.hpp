@@ -13,7 +13,16 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
+
+namespace deadblizz::assets
+{
+struct SceneData;
+}
 
 namespace db::renderer
 {
@@ -32,6 +41,8 @@ class SceneRenderer final
     bool begin_frame();
     void end_frame();
     [[nodiscard]] bool is_suspended() const noexcept;
+    [[nodiscard]] std::optional<std::uint32_t> resolve_mesh(
+        std::string_view path, const deadblizz::assets::SceneData& scene, std::uint32_t index);
 
   private:
     struct SceneUniform
@@ -64,11 +75,16 @@ class SceneRenderer final
         Buffer uniform_buffer;
         void* mapped_uniform{nullptr};
     };
+    struct SceneRegistration
+    {
+        std::uint32_t mesh_base{0};
+        std::uint32_t mesh_count{0};
+    };
     bool recreate_swapchain();
     bool create_depth_images();
     bool initialize_scene();
     bool initialize_pipeline();
-    bool load_scene_and_upload();
+    bool initialize_fallback_assets();
     bool create_sampler_and_descriptors();
     void destroy_descriptors() noexcept;
     std::array<float, 16> make_view_projection(const FrameSettings& settings,
@@ -95,6 +111,7 @@ class SceneRenderer final
     std::vector<GpuMesh> meshes_;
     std::vector<Image> textures_;
     std::vector<RenderInstance> render_instances_;
+    std::map<std::string, SceneRegistration, std::less<>> scene_registrations_;
     // Per-swapchain depth images followed by the persistent directional shadow map.
     std::vector<Image> depth_images_;
     std::vector<std::array<float, 4>> material_factors_;

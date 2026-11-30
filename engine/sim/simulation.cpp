@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <utility>
 
 namespace db::sim
@@ -50,11 +51,12 @@ Simulation::Simulation() : chunks_(1, 1, ChunkManager::DEFAULT_CHUNK_SIZE)
 void Simulation::spawn_player()
 {
     player_entity_ = world_.create();
+    world_.get<Name>(player_entity_).value = "Player";
     const Transform transform{
         {0.0F, game::PLAYER_CAPSULE_HEIGHT * 0.5F, 4.0F}, {}, {1.0F, 1.0F, 1.0F}};
     world_.emplace<Transform>(player_entity_, transform);
     world_.emplace<PreviousTransform>(player_entity_, PreviousTransform{transform});
-    world_.emplace<MeshRef>(player_entity_, MeshRef{2});
+    world_.emplace<MeshRef>(player_entity_, MeshRef{"m3_test_scene.gltf", 2});
     world_.emplace<Collider>(
         player_entity_,
         Collider{
@@ -64,6 +66,7 @@ void Simulation::spawn_player()
 
 void Simulation::reset()
 {
+    authored_scene_ = false;
     physics_.clear();
     chunks_.update(std::span<const Vec3>{}, nullptr);
     for (const auto coordinate : chunks_.last_unloaded())
@@ -79,6 +82,61 @@ void Simulation::reset()
     tick_count_ = 0;
     last_command_ = {};
     spawn_player();
+}
+
+bool Simulation::replace_scene(const SceneDocument& scene, std::string* error)
+{
+    const auto validation = validate_scene(scene);
+    if (!validation)
+    {
+        if (error != nullptr)
+        {
+            *error = validation.error();
+        }
+        return false;
+    }
+
+    physics_.clear();
+    chunks_.update(std::span<const Vec3>{}, nullptr);
+    for (const auto coordinate : chunks_.last_unloaded())
+    {
+        if (chunk_loader_ != nullptr)
+        {
+            chunk_loader_->unload(coordinate);
+        }
+    }
+    chunk_entities_.clear();
+    player_entity_ = entt::null;
+    if (const auto applied = apply_scene(world_, scene); !applied)
+    {
+        if (error != nullptr)
+        {
+            *error = applied.error();
+        }
+        return false;
+    }
+    for (const auto entity : world_.view<PlayerControlled>())
+    {
+        if (player_entity_ != entt::null)
+        {
+            if (error != nullptr)
+            {
+                *error = "a scene may contain at most one PlayerControlled entity";
+            }
+            world_.clear();
+            return false;
+        }
+        player_entity_ = entity;
+    }
+    directional_light_ = scene.directional_light;
+    tick_count_ = 0;
+    last_command_ = {};
+    authored_scene_ = true;
+    if (error != nullptr)
+    {
+        error->clear();
+    }
+    return true;
 }
 
 void Simulation::tick()
@@ -122,12 +180,13 @@ void Simulation::load_chunk_content(ChunkCoord coordinate)
         static_cast<float>(coordinate.z) * static_cast<float>(chunks_.chunk_size());
 
     const auto create_static_mesh =
-        [&](std::uint32_t mesh_id, Transform transform, Collider collider)
+        [&](std::uint32_t mesh_index, Transform transform, Collider collider, std::string name)
     {
         const auto entity = world_.create();
+        world_.get<Name>(entity).value = std::move(name);
         world_.emplace<Transform>(entity, transform);
         world_.emplace<PreviousTransform>(entity, PreviousTransform{transform});
-        world_.emplace<MeshRef>(entity, MeshRef{mesh_id});
+        world_.emplace<MeshRef>(entity, MeshRef{"m3_test_scene.gltf", mesh_index});
         world_.emplace<Collider>(entity, collider);
         world_.emplace<StaticBody>(entity);
         entities.push_back(entity);
@@ -137,8 +196,9 @@ void Simulation::load_chunk_content(ChunkCoord coordinate)
         {center_x, -game::SCENE_GROUND_THICKNESS * 0.5F, center_z}, {}, {3.2F, 1.0F, 3.2F}};
     const Collider ground_collider{
         ColliderShape::Box, {10.0F, game::SCENE_GROUND_THICKNESS * 0.5F, 10.0F}, 0.0F, 0.0F};
-    create_static_mesh(0, ground_transform, ground_collider);
+    create_static_mesh(0, ground_transform, ground_collider, "Ground");
 
+    std::size_t crate_index = 0;
     for (const auto& crate : CRATES)
     {
         const Transform transform{
@@ -146,7 +206,7 @@ void Simulation::load_chunk_content(ChunkCoord coordinate)
             {},
             crate.scale};
         const Collider collider{ColliderShape::Box, {0.5F, 0.5F, 0.5F}, 0.0F, 0.0F};
-        create_static_mesh(1, transform, collider);
+        create_static_mesh(1, transform, collider, "Crate " + std::to_string(++crate_index));
     }
 }
 
@@ -169,6 +229,10 @@ void Simulation::unload_chunk_content(ChunkCoord coordinate)
 
 void Simulation::update_chunk_lifecycle()
 {
+    if (authored_scene_)
+    {
+        return;
+    }
     std::array<Vec3, 1> interests{};
     std::span<const Vec3> positions;
     if (world_.valid(player_entity_) && world_.has<Transform>(player_entity_))
@@ -219,7 +283,7 @@ std::uint64_t Simulation::state_hash() const noexcept
     {
         const auto& current = world_.get<Transform>(entity);
         const auto& previous = world_.get<PreviousTransform>(entity).value;
-        hash_u64(hash, static_cast<std::uint32_t>(entity));
+        hash_u64(hash, world_.stable_id(entity));
         for (const float value : {current.position.x,
                                   current.position.y,
                                   current.position.z,
@@ -245,7 +309,7 @@ std::uint64_t Simulation::state_hash() const noexcept
     for (const auto entity : world_.view<Transform, PlayerControlled>())
     {
         const game::Vec3 velocity = physics_.character_velocity(entity);
-        hash_u64(hash, static_cast<std::uint32_t>(entity));
+        hash_u64(hash, world_.stable_id(entity));
         hash_float(hash, velocity.x);
         hash_float(hash, velocity.y);
         hash_float(hash, velocity.z);

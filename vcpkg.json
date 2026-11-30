@@ -7,7 +7,8 @@
     "spdlog",
     "entt",
     "catch2",
-    "joltphysics"
+    "joltphysics",
+    "nlohmann-json"
   ],
   "features": {
     "assets": {
@@ -39,6 +40,7 @@
           "name": "imgui",
           "features": ["sdl3-binding", "vulkan-binding"]
         },
+        "imguizmo",
         {
           "name": "shaderc",
           "host": true,

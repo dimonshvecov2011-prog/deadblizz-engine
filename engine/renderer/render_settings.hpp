@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace db::renderer
@@ -55,5 +56,6 @@ struct FrameSettings
     bool use_render_instances{false};
     std::vector<RenderInstance> render_instances;
     std::vector<ChunkDisplay> active_chunks;
+    std::function<void()> editor_ui_callback;
 };
 } // namespace db::renderer

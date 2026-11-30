@@ -1,5 +1,6 @@
 #include "application.hpp"
 
+#include "assets/asset_registry.hpp"
 #include "core/logger.hpp"
 #include "shared/game_rules.hpp"
 #include "sim/tick_rate.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <thread>
+#include <utility>
 
 namespace db
 {
@@ -51,12 +53,6 @@ std::array<float, 16> make_model_matrix(const sim::Transform& transform) noexcep
             transform.position.y,
             transform.position.z,
             1.0F};
-}
-
-bool is_chunk_loaded(const sim::ChunkManager& chunks, sim::ChunkCoord coordinate)
-{
-    const auto& loaded = chunks.loaded();
-    return std::find(loaded.begin(), loaded.end(), coordinate) != loaded.end();
 }
 
 std::array<float, 3> normalize(std::array<float, 3> value, std::array<float, 3> fallback) noexcept
@@ -148,17 +144,36 @@ bool Application::init()
     }
 
     const char* raw_base_path = SDL_GetBasePath();
-    if (raw_base_path == nullptr || !chunk_loader_.initialize(std::filesystem::path(raw_base_path) /
-                                                              "assets" / "m3_test_scene.gltf"))
+    if (raw_base_path == nullptr)
     {
+        SPDLOG_ERROR("SDL_GetBasePath failed while locating assets: {}", SDL_GetError());
         renderer_.shutdown();
         window_.destroy();
         return false;
     }
-    simulation_.set_chunk_loader(&chunk_loader_);
+    const std::filesystem::path assets_root = std::filesystem::path(raw_base_path) / "assets";
+    std::string asset_error;
+    auto asset_registry = deadblizz::assets::AssetRegistry::scan(assets_root, asset_error);
+    if (!asset_error.empty())
+    {
+        SPDLOG_ERROR("Could not scan client assets: {}", asset_error);
+        renderer_.shutdown();
+        window_.destroy();
+        return false;
+    }
+    std::string scene_error;
+    if (!editor_.initialize(simulation_,
+                            std::move(asset_registry),
+                            assets_root / "scenes" / "test.dbscene",
+                            &scene_error))
+    {
+        SPDLOG_ERROR("Could not initialize scene editor: {}", scene_error);
+        renderer_.shutdown();
+        window_.destroy();
+        return false;
+    }
 
     timer_.reset();
-    simulation_.reset();
     accumulator_ = 0.0;
     running_ = true;
     initialized_ = true;
@@ -244,7 +259,6 @@ void Application::shutdown() noexcept
     }
 
     running_ = false;
-    simulation_.set_chunk_loader(nullptr);
     renderer_.shutdown();
     window_.destroy();
     shutdown_ = true;
@@ -258,6 +272,10 @@ const platform::Input& Application::input() const noexcept
 
 void Application::update()
 {
+    if (!editor_.is_playing())
+    {
+        return;
+    }
     const sim::World& world = simulation_.world();
     const auto player_entity = simulation_.player_entity();
     if (!world.valid(player_entity) || !world.has<sim::Transform>(player_entity))
@@ -294,29 +312,31 @@ void Application::update()
 void Application::render(double alpha, double frame_delta, double fps)
 {
     const auto frame_started = std::chrono::steady_clock::now();
+    editor_.update(input_, simulation_, frame_settings_, frame_delta, window_.native_handle());
     const auto player_entity = simulation_.player_entity();
-    const auto& player_transform = simulation_.world().get<sim::Transform>(player_entity);
-    const auto& previous_player_transform =
-        simulation_.world().get<sim::PreviousTransform>(player_entity);
-    const sim::Transform interpolated_player =
-        sim::interpolate(previous_player_transform, player_transform, static_cast<float>(alpha));
-    camera_controller_.update(input_,
-                              {interpolated_player.position.x,
-                               interpolated_player.position.y,
-                               interpolated_player.position.z},
-                              frame_settings_.camera);
+    if (editor_.is_playing() && simulation_.world().valid(player_entity) &&
+        simulation_.world().has<sim::Transform>(player_entity) &&
+        simulation_.world().has<sim::PreviousTransform>(player_entity))
+    {
+        const sim::Transform interpolated_player =
+            sim::interpolate(simulation_.world().get<sim::PreviousTransform>(player_entity),
+                             simulation_.world().get<sim::Transform>(player_entity),
+                             static_cast<float>(alpha));
+        camera_controller_.update(input_,
+                                  {interpolated_player.position.x,
+                                   interpolated_player.position.y,
+                                   interpolated_player.position.z},
+                                  frame_settings_.camera);
+    }
+    const auto& light = editor_.document().directional_light;
+    frame_settings_.light.direction = {light.direction.x, light.direction.y, light.direction.z};
+    frame_settings_.light.color = {light.color.x, light.color.y, light.color.z};
+    frame_settings_.light.ambient_strength = light.ambient_strength;
     frame_settings_.fps = fps;
     frame_settings_.frame_time_ms = frame_delta * 1000.0;
     frame_settings_.use_render_instances = true;
     frame_settings_.render_instances.clear();
     frame_settings_.active_chunks.clear();
-
-    const auto& chunks = simulation_.chunks();
-    frame_settings_.active_chunks.reserve(chunks.loaded().size());
-    for (const sim::ChunkCoord coordinate : chunks.loaded())
-    {
-        frame_settings_.active_chunks.push_back({coordinate.x, coordinate.z});
-    }
 
     const float interpolation = static_cast<float>(alpha);
     const auto& world = simulation_.world();
@@ -325,14 +345,36 @@ void Application::render(double alpha, double frame_delta, double fps)
         const sim::Transform transform = sim::interpolate(world.get<sim::PreviousTransform>(entity),
                                                           world.get<sim::Transform>(entity),
                                                           interpolation);
-        if (!is_chunk_loaded(chunks, chunks.coordinate_for(transform.position)))
+        const sim::MeshRef& mesh_ref = world.get<sim::MeshRef>(entity);
+        auto scene = editor_.assets().load(mesh_ref.asset_path);
+        if (!scene)
         {
+            if (logged_asset_errors_.insert(mesh_ref.asset_path).second)
+            {
+                SPDLOG_ERROR(
+                    "Could not load scene asset '{}': {}", mesh_ref.asset_path, scene.error());
+            }
             continue;
         }
-        frame_settings_.render_instances.push_back(
-            {world.get<sim::MeshRef>(entity).mesh_id, make_model_matrix(transform)});
+        const auto mesh_id =
+            renderer_.resolve_mesh(mesh_ref.asset_path, *scene.value(), mesh_ref.mesh_index);
+        if (!mesh_id)
+        {
+            if (logged_asset_errors_.insert(mesh_ref.asset_path).second)
+            {
+                SPDLOG_ERROR("Could not resolve mesh {} from asset '{}'",
+                             mesh_ref.mesh_index,
+                             mesh_ref.asset_path);
+            }
+            continue;
+        }
+        frame_settings_.render_instances.push_back({*mesh_id, make_model_matrix(transform)});
     }
 
+    const float viewport_width = static_cast<float>(window_.width());
+    const float viewport_height = static_cast<float>(window_.height());
+    frame_settings_.editor_ui_callback = [this, viewport_width, viewport_height]
+    { editor_.build_ui(simulation_, frame_settings_, viewport_width, viewport_height); };
     if (renderer_.begin_frame(frame_settings_))
     {
         renderer_.end_frame();

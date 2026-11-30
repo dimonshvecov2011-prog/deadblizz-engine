@@ -1,8 +1,7 @@
-#include "assets/asset_data.hpp"
 #include "core/logger.hpp"
 #include "renderer/imgui_layer.hpp"
 #include "renderer/scene_renderer.hpp"
-#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,12 +11,12 @@
 #include <filesystem>
 #include <limits>
 #include <vector>
+
 namespace db::renderer
 {
 namespace
 {
 constexpr VkFormat DEPTH_FORMAT = VK_FORMAT_D32_SFLOAT;
-static_assert(sizeof(deadblizz::assets::Vertex) == 32);
 
 bool check_vk(VkResult result, const char* operation)
 {
@@ -28,16 +27,6 @@ bool check_vk(VkResult result, const char* operation)
     SPDLOG_ERROR("{} failed with VkResult {}", operation, static_cast<int>(result));
     return false;
 }
-
-std::uint32_t full_mip_count(std::uint32_t width, std::uint32_t height) noexcept
-{
-    std::uint32_t count = 1;
-    for (std::uint32_t dimension = std::max(width, height); dimension > 1; dimension >>= 1U)
-    {
-        ++count;
-    }
-    return count;
-}
 } // namespace
 
 bool SceneRenderer::initialize_scene()
@@ -47,7 +36,7 @@ bool SceneRenderer::initialize_scene()
         return true;
     }
     if (swapchain_.handle() == VK_NULL_HANDLE || depth_images_.empty() || !initialize_pipeline() ||
-        !load_scene_and_upload() || !create_sampler_and_descriptors() ||
+        !initialize_fallback_assets() || !create_sampler_and_descriptors() ||
         !imgui_layer_.initialize(window_, context_, swapchain_))
     {
         return false;
@@ -69,166 +58,6 @@ bool SceneRenderer::initialize_pipeline()
         context_, swapchain_.image_format(), DEPTH_FORMAT, base_path / "shaders");
 }
 
-bool SceneRenderer::load_scene_and_upload()
-{
-    const char* raw_base_path = SDL_GetBasePath();
-    if (raw_base_path == nullptr)
-    {
-        SPDLOG_ERROR("SDL_GetBasePath failed while locating M3 scene: {}", SDL_GetError());
-        return false;
-    }
-    const std::filesystem::path base_path(raw_base_path);
-    const std::filesystem::path scene_path = base_path / "assets" / "m3_test_scene.gltf";
-    auto load_result = deadblizz::assets::load_gltf_scene(scene_path);
-    if (!load_result)
-    {
-        SPDLOG_ERROR(
-            "Could not load M3 test scene {}: {}", scene_path.string(), load_result.error());
-        return false;
-    }
-    const deadblizz::assets::SceneData& scene = load_result.value();
-
-    VkFormatProperties texture_properties{};
-    vkGetPhysicalDeviceFormatProperties(
-        context_.physical_device(), VK_FORMAT_R8G8B8A8_SRGB, &texture_properties);
-    constexpr VkFormatFeatureFlags sampled_linear =
-        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-    if ((texture_properties.optimalTilingFeatures & sampled_linear) != sampled_linear)
-    {
-        SPDLOG_ERROR("RGBA8 sRGB lacks optimal sampled-image linear-filter support");
-        return false;
-    }
-    constexpr VkFormatFeatureFlags blit_features =
-        VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
-        VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-    const bool mip_blits_supported =
-        (texture_properties.optimalTilingFeatures & blit_features) == blit_features;
-    const auto upload_texture = [this, mip_blits_supported](std::uint32_t width,
-                                                            std::uint32_t height,
-                                                            const std::uint8_t* rgba,
-                                                            std::size_t byte_count) -> bool
-    {
-        if (width == 0 || height == 0 || rgba == nullptr ||
-            static_cast<std::uint64_t>(width) * height >
-                std::numeric_limits<std::size_t>::max() / 4U ||
-            byte_count < static_cast<std::size_t>(width) * height * 4U)
-        {
-            SPDLOG_ERROR("Malformed RGBA texture extent {}x{}", width, height);
-            return false;
-        }
-        const std::uint32_t mip_levels = mip_blits_supported ? full_mip_count(width, height) : 1U;
-        VkImageCreateInfo image_info{};
-        image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        image_info.imageType = VK_IMAGE_TYPE_2D;
-        image_info.format = VK_FORMAT_R8G8B8A8_SRGB;
-        image_info.extent = {width, height, 1};
-        image_info.mipLevels = mip_levels;
-        image_info.arrayLayers = 1;
-        image_info.samples = VK_SAMPLE_COUNT_1_BIT;
-        image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        image_info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        if (mip_levels > 1)
-        {
-            image_info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        }
-        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        VmaAllocationCreateInfo allocation_info{};
-        allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        Image texture;
-        if (!texture.create(context_, image_info, allocation_info, VK_IMAGE_ASPECT_COLOR_BIT) ||
-            !upload_context_.upload_image(
-                texture, rgba, static_cast<VkDeviceSize>(byte_count), {width, height}, mip_levels))
-        {
-            return false;
-        }
-        textures_.push_back(std::move(texture));
-        return true;
-    };
-    textures_.reserve(scene.images.size() + 1U);
-    for (std::size_t index = 0; index < scene.images.size(); ++index)
-    {
-        const auto& image = scene.images[index];
-        if (!upload_texture(image.width, image.height, image.pixels.data(), image.pixels.size()))
-        {
-            SPDLOG_ERROR("Could not upload glTF image {}", index);
-            return false;
-        }
-    }
-    constexpr std::array<std::uint8_t, 4> white{255, 255, 255, 255};
-    if (!upload_texture(1, 1, white.data(), white.size()))
-    {
-        return false;
-    }
-    const std::uint32_t fallback_texture = static_cast<std::uint32_t>(textures_.size() - 1U);
-
-    material_factors_.reserve(scene.materials.size() + 1U);
-    material_parameters_.clear();
-    material_parameters_.reserve(scene.materials.size() + 1U);
-    material_texture_indices_.clear();
-    material_texture_indices_.reserve(scene.materials.size() + 1U);
-    for (const auto& material : scene.materials)
-    {
-        material_factors_.push_back(material.baseColorFactor);
-        material_parameters_.push_back({material.alphaMask ? 1.0F : 0.0F,
-                                        std::clamp(material.alphaCutoff, 0.0F, 1.0F),
-                                        0.0F,
-                                        0.0F});
-        const std::uint32_t texture_index =
-            material.baseColorImage && *material.baseColorImage < scene.images.size()
-                ? *material.baseColorImage
-                : fallback_texture;
-        material_texture_indices_.push_back(texture_index);
-    }
-    fallback_material_index_ = static_cast<std::uint32_t>(material_factors_.size());
-    material_factors_.push_back({1.0F, 1.0F, 1.0F, 1.0F});
-    material_parameters_.push_back({0.0F, 0.5F, 0.0F, 0.0F});
-    material_texture_indices_.push_back(fallback_texture);
-
-    meshes_.reserve(scene.meshes.size());
-    for (std::size_t index = 0; index < scene.meshes.size(); ++index)
-    {
-        const auto& mesh = scene.meshes[index];
-        if (mesh.vertices.empty() || mesh.indices.empty() ||
-            mesh.indices.size() > std::numeric_limits<std::uint32_t>::max() ||
-            mesh.vertices.size() >
-                std::numeric_limits<VkDeviceSize>::max() / sizeof(deadblizz::assets::Vertex) ||
-            mesh.indices.size() > std::numeric_limits<VkDeviceSize>::max() / sizeof(std::uint32_t))
-        {
-            SPDLOG_ERROR("M3 mesh {} has empty or oversized vertex/index data", index);
-            return false;
-        }
-        GpuMesh gpu_mesh;
-        const VkDeviceSize vertex_bytes =
-            static_cast<VkDeviceSize>(mesh.vertices.size() * sizeof(deadblizz::assets::Vertex));
-        const VkDeviceSize index_bytes =
-            static_cast<VkDeviceSize>(mesh.indices.size() * sizeof(std::uint32_t));
-        if (!upload_context_.upload_buffer(gpu_mesh.vertex_buffer,
-                                           mesh.vertices.data(),
-                                           vertex_bytes,
-                                           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
-            !upload_context_.upload_buffer(gpu_mesh.index_buffer,
-                                           mesh.indices.data(),
-                                           index_bytes,
-                                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT))
-        {
-            SPDLOG_ERROR("Could not upload GPU buffers for M3 mesh {}", index);
-            return false;
-        }
-        gpu_mesh.index_count = static_cast<std::uint32_t>(mesh.indices.size());
-        const std::uint32_t requested = mesh.materialIndex.value_or(fallback_material_index_);
-        gpu_mesh.material_index =
-            requested < scene.materials.size() ? requested : fallback_material_index_;
-        meshes_.push_back(std::move(gpu_mesh));
-    }
-    if (meshes_.empty())
-    {
-        SPDLOG_ERROR("M3 test scene contains no renderable triangle meshes");
-        return false;
-    }
-    return true;
-}
-
 void SceneRenderer::destroy_descriptors() noexcept
 {
     descriptor_sets_.clear();
@@ -237,21 +66,17 @@ void SceneRenderer::destroy_descriptors() noexcept
         vkDestroyDescriptorPool(context_.device(), descriptor_pool_, nullptr);
     }
     descriptor_pool_ = VK_NULL_HANDLE;
-    if (context_.device() != VK_NULL_HANDLE && shadow_sampler_ != VK_NULL_HANDLE)
-    {
-        vkDestroySampler(context_.device(), shadow_sampler_, nullptr);
-    }
-    shadow_sampler_ = VK_NULL_HANDLE;
 }
 
 bool SceneRenderer::create_sampler_and_descriptors()
 {
     if (pipeline_.handle() == VK_NULL_HANDLE || textures_.empty() || material_factors_.empty() ||
-        !shadow_map_created_ || depth_images_.size() != swapchain_.image_count() + 1U)
+        material_parameters_.size() != material_factors_.size() ||
+        material_texture_indices_.size() != material_factors_.size() || !shadow_map_created_ ||
+        depth_images_.size() != swapchain_.image_count() + 1U)
     {
         return false;
     }
-    destroy_descriptors();
     if (sampler_ == VK_NULL_HANDLE)
     {
         VkSamplerCreateInfo info{};
@@ -297,6 +122,7 @@ bool SceneRenderer::create_sampler_and_descriptors()
             return false;
         }
     }
+
     const std::size_t frames = frame_context_.frame_count();
     const std::size_t materials = material_factors_.size();
     if (frames == 0 || materials == 0 ||
@@ -306,10 +132,18 @@ bool SceneRenderer::create_sampler_and_descriptors()
         SPDLOG_ERROR("Invalid per-frame material descriptor set count");
         return false;
     }
-    const std::uint32_t set_count = static_cast<std::uint32_t>(frames * materials);
-    if (frame_resources_.empty())
+    for (const std::uint32_t texture_index : material_texture_indices_)
     {
-        frame_resources_.reserve(frames);
+        if (texture_index >= textures_.size())
+        {
+            SPDLOG_ERROR("Material references missing GPU texture {}", texture_index);
+            return false;
+        }
+    }
+    if (frame_resources_.size() != frames)
+    {
+        std::vector<FrameResources> new_resources;
+        new_resources.reserve(frames);
         for (std::size_t frame = 0; frame < frames; ++frame)
         {
             VkBufferCreateInfo buffer_info{};
@@ -339,9 +173,12 @@ bool SceneRenderer::create_sampler_and_descriptors()
             {
                 return false;
             }
-            frame_resources_.push_back(std::move(resource));
+            new_resources.push_back(std::move(resource));
         }
+        frame_resources_ = std::move(new_resources);
     }
+
+    const std::uint32_t set_count = static_cast<std::uint32_t>(frames * materials);
     const std::array pool_sizes{
         VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, set_count},
         VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, set_count * 2U}};
@@ -350,36 +187,43 @@ bool SceneRenderer::create_sampler_and_descriptors()
     pool_info.maxSets = set_count;
     pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
     pool_info.pPoolSizes = pool_sizes.data();
-    if (!check_vk(vkCreateDescriptorPool(context_.device(), &pool_info, nullptr, &descriptor_pool_),
+    VkDescriptorPool new_pool = VK_NULL_HANDLE;
+    if (!check_vk(vkCreateDescriptorPool(context_.device(), &pool_info, nullptr, &new_pool),
                   "vkCreateDescriptorPool(scene)"))
     {
         return false;
     }
+    const auto discard_new_pool = [this, &new_pool]()
+    {
+        if (new_pool != VK_NULL_HANDLE)
+        {
+            vkDestroyDescriptorPool(context_.device(), new_pool, nullptr);
+            new_pool = VK_NULL_HANDLE;
+        }
+    };
     std::vector<VkDescriptorSetLayout> layouts(set_count, pipeline_.descriptor_set_layout());
-    descriptor_sets_.resize(set_count);
+    std::vector<VkDescriptorSet> new_sets(set_count);
     VkDescriptorSetAllocateInfo allocate_info{};
     allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocate_info.descriptorPool = descriptor_pool_;
+    allocate_info.descriptorPool = new_pool;
     allocate_info.descriptorSetCount = set_count;
     allocate_info.pSetLayouts = layouts.data();
-    if (!check_vk(
-            vkAllocateDescriptorSets(context_.device(), &allocate_info, descriptor_sets_.data()),
-            "vkAllocateDescriptorSets(scene)"))
+    if (!check_vk(vkAllocateDescriptorSets(context_.device(), &allocate_info, new_sets.data()),
+                  "vkAllocateDescriptorSets(scene)"))
     {
-        destroy_descriptors();
+        discard_new_pool();
         return false;
     }
     for (std::size_t frame = 0; frame < frames; ++frame)
     {
         for (std::size_t material = 0; material < materials; ++material)
         {
-            const VkDescriptorSet descriptor_set = descriptor_sets_[frame * materials + material];
+            const VkDescriptorSet descriptor_set = new_sets[frame * materials + material];
             const VkDescriptorBufferInfo buffer_info{
                 frame_resources_[frame].uniform_buffer.handle(), 0, sizeof(SceneUniform)};
-            const std::uint32_t texture_index = material_texture_indices_[material];
             VkDescriptorImageInfo image_info{};
             image_info.sampler = sampler_;
-            image_info.imageView = textures_[texture_index].view();
+            image_info.imageView = textures_[material_texture_indices_[material]].view();
             image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             VkDescriptorImageInfo shadow_image_info{};
             shadow_image_info.sampler = shadow_sampler_;
@@ -422,6 +266,10 @@ bool SceneRenderer::create_sampler_and_descriptors()
                                    nullptr);
         }
     }
+    destroy_descriptors();
+    descriptor_pool_ = new_pool;
+    new_pool = VK_NULL_HANDLE;
+    descriptor_sets_ = std::move(new_sets);
     return true;
 }
 
