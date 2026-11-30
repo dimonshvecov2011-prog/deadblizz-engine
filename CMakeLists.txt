@@ -21,6 +21,7 @@ option(DEADBLIZZ_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 
 find_package(spdlog CONFIG REQUIRED)
 find_package(EnTT CONFIG REQUIRED)
+find_package(Jolt CONFIG REQUIRED)
 if(DEADBLIZZ_BUILD_CLIENT)
     find_package(fastgltf CONFIG REQUIRED)
     find_package(Stb REQUIRED)
@@ -52,12 +53,13 @@ target_link_libraries(deadblizz_core PUBLIC spdlog::spdlog)
 add_library(deadblizz_sim STATIC
     engine/sim/simulation.cpp
     engine/sim/chunks.cpp
+    engine/sim/physics_world.cpp
 )
 target_include_directories(deadblizz_sim PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/engine"
     "${CMAKE_CURRENT_SOURCE_DIR}/game"
 )
-target_link_libraries(deadblizz_sim PUBLIC deadblizz_core EnTT::EnTT)
+target_link_libraries(deadblizz_sim PUBLIC deadblizz_core EnTT::EnTT PRIVATE Jolt::Jolt)
 
 add_library(deadblizz_game_shared INTERFACE)
 target_include_directories(deadblizz_game_shared INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/game")

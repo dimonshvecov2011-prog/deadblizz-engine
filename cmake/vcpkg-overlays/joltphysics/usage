@@ -1,0 +1,1 @@
+joltphysics provides CMake targets: find_package(Jolt CONFIG REQUIRED) target_link_libraries(main PRIVATE Jolt::Jolt). This project builds the package with JPH_CROSS_PLATFORM_DETERMINISTIC enabled by its local vcpkg overlay port.

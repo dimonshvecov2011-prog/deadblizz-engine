@@ -6,7 +6,8 @@
   "dependencies": [
     "spdlog",
     "entt",
-    "catch2"
+    "catch2",
+    "joltphysics"
   ],
   "features": {
     "assets": {

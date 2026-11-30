@@ -34,4 +34,46 @@ struct Velocity
 {
     Vec3 value{};
 };
+
+enum class ColliderShape : std::uint8_t
+{
+    Box,
+    Sphere,
+    Capsule
+};
+
+struct Collider
+{
+    ColliderShape shape{ColliderShape::Box};
+    Vec3 half_extents{0.5F, 0.5F, 0.5F};
+    float radius{0.5F};
+    float height{1.0F};
+};
+
+struct StaticBody
+{
+};
+
+struct PlayerControlled
+{
+};
+
+enum class InputButton : std::uint8_t
+{
+    Jump = 1U << 0U
+};
+
+struct InputCommand
+{
+    std::uint64_t tick{0};
+    float move_x{0.0F};
+    float move_z{0.0F};
+    float aim_yaw{0.0F};
+    std::uint8_t buttons{0};
+
+    [[nodiscard]] constexpr bool pressed(InputButton button) const noexcept
+    {
+        return (buttons & static_cast<std::uint8_t>(button)) != 0;
+    }
+};
 } // namespace db::game
