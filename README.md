@@ -1,6 +1,6 @@
 # Deadblizz Engine
 
-Кроссплатформенный игровой движок на C++20. Клиент `deadblizz` использует SDL3 и Vulkan 1.3 с dynamic rendering и synchronization2: загружает glTF-сцену, текстуры и простое Lambert-освещение, рисует depth-tested геометрию и отладочное окно ImGui. Выделенный сервер `deadblizz_server` остаётся headless и использует общую симуляцию с фиксированным шагом 60 Гц.
+Кроссплатформенный игровой движок на C++20. Клиент `deadblizz` использует SDL3 и Vulkan 1.3 с dynamic rendering и synchronization2: загружает glTF-сцену, текстуры, Lambert-освещение и directional PCF-тени. Игровой мир живёт в общей headless ECS-симуляции на EnTT; клиент интерполирует `PreviousTransform`/`Transform` и отображает только сущности в активных чанках. Выделенный сервер `deadblizz_server` запускает те же системы с фиксированным шагом 60 Гц.
 
 ## Требования
 
@@ -53,7 +53,7 @@ cmake --build --preset release
 
 Оба пресета автоматически выбирают overlay-порт `cmake/vcpkg-overlays/imgui`: он собирает Vulkan backend Dear ImGui с Volk, как и renderer, чтобы избежать несовместимости Vulkan loader dispatch.
 
-Сборка клиента компилирует `shaders/scene.vert` и `shaders/scene.frag` в SPIR-V через `glslc`; shader files и `assets/` копируются рядом с исполняемым файлом. Пути ресурсов разрешаются от каталога executable, поэтому запуск не зависит от текущей рабочей директории.
+Сборка клиента компилирует `shaders/scene.vert`, `shaders/scene.frag` и shadow shaders в SPIR-V через `glslc`; shader files и `assets/` копируются рядом с исполняемым файлом. Пути ресурсов разрешаются от каталога executable, поэтому запуск не зависит от текущей рабочей директории.
 
 Чтобы настроить и собрать только headless-сервер без SDL3, Vulkan, ImGui, renderer и `glslc`, отключите client feature:
 
@@ -62,7 +62,15 @@ cmake -S . -B build/server -DDEADBLIZZ_BUILD_CLIENT=OFF
 cmake --build build/server --target deadblizz_server
 ```
 
-`deadblizz_server` не создаёт окно и не линкуется с SDL3, Vulkan, ImGui, platform или renderer; его можно запускать без графической сессии. Он пишет номер тика и `60 Hz` раз в секунду. Для остановки нажмите Ctrl+C.
+Для headless-тестов симуляции:
+
+```sh
+cmake -S . -B build/server -DDEADBLIZZ_BUILD_CLIENT=OFF -DDEADBLIZZ_BUILD_TESTS=ON
+cmake --build build/server --target deadblizz_server deadblizz_sim_tests
+ctest --test-dir build/server --output-on-failure
+```
+
+`deadblizz_server` не создаёт окно и не линкуется с SDL3, Vulkan, ImGui, platform или renderer; его можно запускать без графической сессии. Он пишет номер тика, `60 Hz`, число ECS-сущностей и активных чанков раз в секунду. Для остановки нажмите Ctrl+C.
 
 Linux:
 
@@ -78,7 +86,7 @@ Windows (генератор Visual Studio):
 .\build\debug\Debug\deadblizz_server.exe
 ```
 
-Клиент использует FIFO presentation mode (vsync) и логирует версию Vulkan, имя GPU, формат swapchain и FPS. В Debug validation layers включаются, если `VK_LAYER_KHRONOS_validation` доступен. Свёрнутое окно приостанавливает рендер и ожидает события. Управление камерой: **W/A/S/D** перемещают точку, на которую она смотрит, по земле; **колесо мыши** меняет высоту. В отладочном окне ImGui отображаются FPS, время кадра, GPU, настройки камеры и направленного света; слайдеры меняют параметры на лету.
+Клиент использует FIFO presentation mode (vsync) и логирует версию Vulkan, имя GPU, формат swapchain и FPS. В Debug validation layers включаются, если `VK_LAYER_KHRONOS_validation` доступен. Свёрнутое окно приостанавливает рендер и ожидает события. Управление камерой: **W/A/S/D** перемещают точку, на которую она смотрит, по земле; **колесо мыши** меняет высоту. В ImGui отображаются FPS, время кадра, GPU, настройки камеры и направленного света, shadow bias/normal offset, искусственный FPS-лимит и список активных чанков.
 
 ## Тестовая сцена и лицензии
 
@@ -92,18 +100,26 @@ Windows (генератор Visual Studio):
 engine/core/          Логгер и таймер, без графических зависимостей
 engine/platform/      Клиентская платформа SDL3, окно и ввод
 engine/assets/        CPU-only glTF 2.0 loader и структуры mesh/image/material
-engine/renderer/      Клиентский Vulkan context, ресурсы, uploads и renderer
+engine/renderer/      Vulkan context, SceneRenderer, ImGuiLayer и графические ресурсы
 engine/net/           Будущий сетевой транспорт (placeholder)
-engine/sim/           Общая симуляция и фиксированный тик
-engine/application.*  Клиентский цикл, камера и рендер
-game/client/          Приложение-клиент
+engine/sim/           Общая EnTT ECS-симуляция, интерполяция и стриминг чанков
+engine/application.*  Клиентский цикл и сборка render instances из симуляции
+game/client/          Приложение-клиент и glTF-backed тестовый IChunkLoader
 game/server/          Выделенный headless-сервер
-game/shared/          Общие правила и константы
+game/shared/          ECS-компоненты, общие правила и константы
 assets/               Тестовая glTF-сцена и текстуры
-shaders/              GLSL-шейдеры scene renderer
+shaders/              GLSL-шейдеры scene и shadow renderer
 third_party/          Сторонние библиотеки (зависимости управляются vcpkg)
 docs/ARCHITECTURE.md  Ограничения зависимостей и схема архитектуры
 ```
+
+Компоненты `Transform`, `PreviousTransform`, `MeshRef` и `Velocity` объявлены в `game/shared`.
+`Simulation::tick()` выполняет системы в фиксированном порядке; renderer получает интерполированные
+трансформы через alpha, не изменяя симуляцию. `ChunkManager` использует квадратные чанки 64 м,
+объединяет несколько interest positions, сортирует load/unload списки и применяет hysteresis. Его
+`IChunkLoader` можно подключить как в клиенте, так и на сервере; клиентский тестовый адаптер использует
+M3 glTF-сцену. Направленные тени используют одну карту `D32_SFLOAT` 2048×2048 с ортографическим
+обрамлением видимой области камеры и PCF.
 
 ## Архитектурное правило
 
@@ -111,4 +127,5 @@ docs/ARCHITECTURE.md  Ограничения зависимостей и схе�
 
 ## CI и форматирование
 
-GitHub Actions собирает client и headless server в Debug и Release на `ubuntu-latest` и `windows-latest`. Формат C++ задаётся в `.clang-format`.
+GitHub Actions собирает клиент в Debug и Release на `ubuntu-latest` и `windows-latest`, запускает CTest,
+а также отдельно собирает headless-сервер и тесты без графических зависимостей. Формат C++ задаётся в `.clang-format`.

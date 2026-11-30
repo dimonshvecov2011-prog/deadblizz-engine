@@ -7,10 +7,59 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <thread>
 
 namespace db
 {
+namespace
+{
+std::array<float, 16> make_model_matrix(const sim::Transform& transform) noexcept
+{
+    const float cx = std::cos(transform.rotation.x);
+    const float sx = std::sin(transform.rotation.x);
+    const float cy = std::cos(transform.rotation.y);
+    const float sy = std::sin(transform.rotation.y);
+    const float cz = std::cos(transform.rotation.z);
+    const float sz = std::sin(transform.rotation.z);
+    const float r00 = cz * cy;
+    const float r01 = cz * sy * sx - sz * cx;
+    const float r02 = cz * sy * cx + sz * sx;
+    const float r10 = sz * cy;
+    const float r11 = sz * sy * sx + cz * cx;
+    const float r12 = sz * sy * cx - cz * sx;
+    const float r20 = -sy;
+    const float r21 = cy * sx;
+    const float r22 = cy * cx;
+
+    return {r00 * transform.scale.x,
+            r10 * transform.scale.x,
+            r20 * transform.scale.x,
+            0.0F,
+            r01 * transform.scale.y,
+            r11 * transform.scale.y,
+            r21 * transform.scale.y,
+            0.0F,
+            r02 * transform.scale.z,
+            r12 * transform.scale.z,
+            r22 * transform.scale.z,
+            0.0F,
+            transform.position.x,
+            transform.position.y,
+            transform.position.z,
+            1.0F};
+}
+
+bool is_chunk_loaded(const sim::ChunkManager& chunks, sim::ChunkCoord coordinate)
+{
+    const auto& loaded = chunks.loaded();
+    return std::find(loaded.begin(), loaded.end(), coordinate) != loaded.end();
+}
+} // namespace
+
 bool Application::init()
 {
     if (initialized_)
@@ -28,6 +77,16 @@ bool Application::init()
         window_.destroy();
         return false;
     }
+
+    const char* raw_base_path = SDL_GetBasePath();
+    if (raw_base_path == nullptr || !chunk_loader_.initialize(std::filesystem::path(raw_base_path) /
+                                                              "assets" / "m3_test_scene.gltf"))
+    {
+        renderer_.shutdown();
+        window_.destroy();
+        return false;
+    }
+    simulation_.set_chunk_loader(&chunk_loader_);
 
     timer_.reset();
     simulation_.reset();
@@ -90,7 +149,7 @@ void Application::run()
         accumulator_ += frame_delta;
         while (accumulator_ >= fixed_delta_time)
         {
-            update(fixed_delta_time);
+            update();
             accumulator_ -= fixed_delta_time;
         }
 
@@ -116,6 +175,7 @@ void Application::shutdown() noexcept
     }
 
     running_ = false;
+    simulation_.set_chunk_loader(nullptr);
     renderer_.shutdown();
     window_.destroy();
     shutdown_ = true;
@@ -127,40 +187,58 @@ const platform::Input& Application::input() const noexcept
     return input_;
 }
 
-void Application::update(double delta_time)
+void Application::update()
 {
-    simulation_.fixed_update(delta_time);
+    simulation_.fixed_update();
 }
 
 void Application::render(double alpha, double frame_delta, double fps)
 {
-    static_cast<void>(alpha);
-
-    constexpr float camera_speed = 5.0F;
-    constexpr float wheel_height_speed = 1.5F;
-    constexpr float inverse_sqrt_two = 0.70710678F;
-    const float forward_axis = static_cast<float>(input_.key_down(SDL_SCANCODE_S)) -
-                               static_cast<float>(input_.key_down(SDL_SCANCODE_W));
-    const float right_axis = static_cast<float>(input_.key_down(SDL_SCANCODE_D)) -
-                             static_cast<float>(input_.key_down(SDL_SCANCODE_A));
-    const float direction_scale =
-        forward_axis != 0.0F && right_axis != 0.0F ? inverse_sqrt_two : 1.0F;
-    const float yaw = frame_settings_.camera.yaw_radians;
-    const float movement = camera_speed * static_cast<float>(frame_delta) * direction_scale;
-    frame_settings_.camera.target[0] +=
-        (std::sin(yaw) * forward_axis + std::cos(yaw) * right_axis) * movement;
-    frame_settings_.camera.target[2] +=
-        (std::cos(yaw) * forward_axis - std::sin(yaw) * right_axis) * movement;
-
-    const float wheel_delta = input_.consume_mouse_wheel_y();
-    frame_settings_.camera.height =
-        std::clamp(frame_settings_.camera.height - wheel_delta * wheel_height_speed, 3.0F, 50.0F);
+    const auto frame_started = std::chrono::steady_clock::now();
+    camera_controller_.update(input_, frame_delta, frame_settings_.camera);
     frame_settings_.fps = fps;
     frame_settings_.frame_time_ms = frame_delta * 1000.0;
+    frame_settings_.use_render_instances = true;
+    frame_settings_.render_instances.clear();
+    frame_settings_.active_chunks.clear();
+
+    const auto& chunks = simulation_.chunks();
+    frame_settings_.active_chunks.reserve(chunks.loaded().size());
+    for (const sim::ChunkCoord coordinate : chunks.loaded())
+    {
+        frame_settings_.active_chunks.push_back({coordinate.x, coordinate.z});
+    }
+
+    const float interpolation = static_cast<float>(alpha);
+    const auto& world = simulation_.world();
+    for (const auto entity : world.view<sim::Transform, sim::PreviousTransform, sim::MeshRef>())
+    {
+        const sim::Transform transform = sim::interpolate(world.get<sim::PreviousTransform>(entity),
+                                                          world.get<sim::Transform>(entity),
+                                                          interpolation);
+        if (!is_chunk_loaded(chunks, chunks.coordinate_for(transform.position)))
+        {
+            continue;
+        }
+        frame_settings_.render_instances.push_back(
+            {world.get<sim::MeshRef>(entity).mesh_id, make_model_matrix(transform)});
+    }
 
     if (renderer_.begin_frame(frame_settings_))
     {
         renderer_.end_frame();
+    }
+
+    if (frame_settings_.artificial_fps_limit > 0)
+    {
+        const auto frame_budget = std::chrono::duration<double>(
+            1.0 / static_cast<double>(frame_settings_.artificial_fps_limit));
+        const auto render_elapsed = std::chrono::steady_clock::now() - frame_started;
+        const auto requested_sleep = frame_budget - render_elapsed;
+        if (requested_sleep > std::chrono::duration<double>::zero())
+        {
+            std::this_thread::sleep_for(requested_sleep);
+        }
     }
 }
 } // namespace db
