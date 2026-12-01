@@ -93,6 +93,9 @@ add_library(deadblizz_net STATIC
 )
 target_include_directories(deadblizz_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
 target_link_libraries(deadblizz_net PUBLIC unofficial::enet::enet)
+if(WIN32)
+    target_link_libraries(deadblizz_net PUBLIC ws2_32 winmm)
+endif()
 
 if(DEADBLIZZ_BUILD_CLIENT)
     add_library(deadblizz_assets STATIC
