@@ -17,7 +17,10 @@
 - `deadblizz_engine` / `deadblizz`: client-only application, Edit/Play loop, editor integration and
   player-follow camera.
 - `deadblizz_server`: console-only dedicated server; links only core, simulation and shared game code.
-- `engine/net`: reserved for the future transport/session layer.
+- `deadblizz_net`: headless `ITransport`, ENet and in-memory/lossy test transports.
+- `deadblizz_network_protocol`: versioned little-endian shared wire codec.
+- `deadblizz_network_client` / `deadblizz_network_server`: headless prediction/session and authoritative
+  server layers; the client library has no SDL or renderer dependency.
 
 The dedicated server must not link SDL3, Vulkan, ImGui, `deadblizz_engine`, platform or renderer targets.
 Configure with `-DDEADBLIZZ_BUILD_CLIENT=OFF` to omit the client vcpkg feature and its SDL/Vulkan/ImGui
@@ -101,6 +104,32 @@ the renderer continues to own GPU uploads and drawing.
 `deadblizz_server --scene <path>` loads the same `.dbscene`, applies it to the headless simulation and
 performs a bootstrap tick so Jolt creates the scene's physics bodies. `--validate-only` exits after
 loading and reports the entity count. Neither scene codec nor server links the editor or client targets.
+
+## Networking (M6)
+
+`engine/net` owns `ITransport` and its ENet implementation. Reliable delivery is used for Hello,
+Welcome, scene chunks and Disconnect; unreliable sequenced delivery carries input bundles and snapshots.
+The protocol is explicitly serialized in little-endian order, versioned, and capped at 1200 bytes. Input
+bundles repeat up to three recent tick-stamped `InputCommand`s. Snapshot positions use 64 m chunk
+coordinates with centimetre local coordinates, yaw uses 16-bit quantization, and snapshots may be split
+into parts under the packet limit. The server sends a validated `.dbscene` document in reliable chunks
+(maximum transfer size 1 MiB); referenced glTF assets are not downloaded and must already be installed
+on the client.
+
+`NetworkServer` owns authoritative sessions, validates inputs and disconnects peers after five seconds
+without traffic. It consumes inputs in tick order with a three-tick lead buffer and sends snapshots every
+three 60 Hz simulation ticks (20 Hz). Per-peer interest uses `ChunkManager` and a default radius of
+three chunks; dynamic entities are addressed by `uint32` network IDs and static entities by their stable
+`.dbscene` IDs. Disconnect cleanup removes the associated player and Jolt character.
+
+`NetworkClient` predicts its local character, bundles unacknowledged input commands, and reconciles from
+server acknowledgements by restoring authoritative physics state and replaying later commands. Small
+corrections are eased over time. Remote snapshot history is rendered six simulation ticks behind and
+velocity extrapolation is capped at 100 ms. The client estimates RTT and server/client tick offset from
+input acknowledgements and snapshots. It applies the received scene before becoming ready. The client
+editor disables scene mutation and Play controls while connected. Scene metadata transfer is not a
+general asset download service.
+See `docs/NETWORK.md` for the wire message table, launch instructions and test scope.
 
 ## Vulkan renderer
 
