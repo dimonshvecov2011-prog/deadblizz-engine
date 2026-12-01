@@ -45,6 +45,7 @@ class SceneEditor final
     [[nodiscard]] const std::filesystem::path& current_scene_path() const noexcept;
     void start_play(sim::Simulation& simulation);
     void stop_play(sim::Simulation& simulation);
+    void set_network_mode(bool enabled) noexcept;
 
   private:
     bool apply_document(sim::Simulation& simulation, std::string* error = nullptr);
@@ -65,6 +66,7 @@ class SceneEditor final
     EditorMode mode_{EditorMode::Edit};
     bool dirty_{false};
     bool initialized_{false};
+    bool network_mode_{false};
     bool snap_enabled_{true};
     std::string hierarchy_filter_;
     std::string path_buffer_;

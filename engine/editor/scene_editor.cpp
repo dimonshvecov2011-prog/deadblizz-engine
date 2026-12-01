@@ -122,6 +122,11 @@ void SceneEditor::redo(sim::Simulation& simulation)
 }
 void SceneEditor::start_play(sim::Simulation& simulation)
 {
+    if (network_mode_)
+    {
+        status_message_ = "Local Play is disabled during a network session";
+        return;
+    }
     if (mode_ == EditorMode::Play)
         return;
     const auto captured = sim::capture_scene(simulation.world(), simulation.directional_light());
@@ -174,7 +179,7 @@ void SceneEditor::start_play(sim::Simulation& simulation)
 }
 void SceneEditor::stop_play(sim::Simulation& simulation)
 {
-    if (mode_ != EditorMode::Play)
+    if (network_mode_ || mode_ != EditorMode::Play)
         return;
     mode_ = EditorMode::Edit;
     if (play_snapshot_)
@@ -185,9 +190,13 @@ void SceneEditor::stop_play(sim::Simulation& simulation)
     }
     status_message_ = "Play stopped; edit scene restored";
 }
+void SceneEditor::set_network_mode(bool enabled) noexcept
+{
+    network_mode_ = enabled;
+}
 void SceneEditor::create_new_scene(sim::Simulation& simulation)
 {
-    if (mode_ != EditorMode::Edit)
+    if (network_mode_ || mode_ != EditorMode::Edit)
         return;
     document_ = sim::SceneDocument{};
     selected_entity_id_ = 0;
@@ -201,6 +210,11 @@ void SceneEditor::create_new_scene(sim::Simulation& simulation)
 }
 void SceneEditor::save_current()
 {
+    if (network_mode_)
+    {
+        status_message_ = "Scene editing is disabled during a network session";
+        return;
+    }
     if (mode_ != EditorMode::Edit)
     {
         status_message_ = "Saving is disabled during Play";
@@ -224,6 +238,8 @@ void SceneEditor::save_current()
 }
 void SceneEditor::load_scene(sim::Simulation& simulation, const std::filesystem::path& path)
 {
+    if (network_mode_)
+        return;
     const auto loaded = sim::load_scene_file(path);
     if (!loaded)
     {
@@ -251,7 +267,7 @@ void SceneEditor::update(platform::Input& input,
                          double delta_seconds,
                          SDL_Window* window)
 {
-    if (!initialized_)
+    if (!initialized_ || network_mode_)
         return;
     const bool control = input.key_down(SDL_SCANCODE_LCTRL) || input.key_down(SDL_SCANCODE_RCTRL);
     const bool ui_captures_keys =

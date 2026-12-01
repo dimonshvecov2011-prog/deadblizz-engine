@@ -2,6 +2,8 @@
 
 #include "assets/asset_registry.hpp"
 #include "core/logger.hpp"
+#include "net/lossy_transport.hpp"
+#include "net/transport.hpp"
 #include "shared/game_rules.hpp"
 #include "sim/tick_rate.hpp"
 
@@ -12,6 +14,8 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <memory>
+#include <numbers>
 #include <thread>
 #include <utility>
 
@@ -121,11 +125,20 @@ float aim_yaw_from_cursor(const platform::Input& input,
     {
         return player.rotation.y;
     }
-    return std::atan2(aim_x, aim_z);
+    constexpr double two_pi = 2.0 * std::numbers::pi_v<double>;
+    double yaw = std::atan2(static_cast<double>(aim_x), static_cast<double>(aim_z));
+    if (yaw < 0.0)
+    {
+        yaw += two_pi;
+    }
+    const float result = static_cast<float>(yaw);
+    // Rounding a value immediately below 2π to float can produce 2π itself,
+    // which is outside InputCommand's accepted [0, 2π) interval.
+    return static_cast<double>(result) >= two_pi ? 0.0F : result;
 }
 } // namespace
 
-bool Application::init()
+bool Application::init(std::optional<NetworkConnectionOptions> network)
 {
     if (initialized_)
     {
@@ -173,6 +186,43 @@ bool Application::init()
         return false;
     }
 
+    if (network.has_value())
+    {
+        std::unique_ptr<net::ITransport> transport = std::make_unique<net::EnetTransport>();
+        if (network->simulated_latency_ms != 0 || network->simulated_loss_percent != 0)
+        {
+            using Clock = std::chrono::steady_clock;
+            const auto started = Clock::now();
+            net::LossyTransportConfig conditions;
+            conditions.loss_percent = network->simulated_loss_percent;
+            conditions.min_delay_ms = network->simulated_latency_ms / 2U;
+            conditions.max_delay_ms = conditions.min_delay_ms;
+            conditions.now_ms = [started]
+            {
+                return static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started)
+                        .count());
+            };
+            transport =
+                std::make_unique<net::LossyTransport>(std::move(transport), std::move(conditions));
+        }
+        const std::string scene_name =
+            (assets_root / "scenes" / "test.dbscene").filename().string();
+        network_client_ = std::make_unique<game::network::NetworkClient>(
+            simulation_, std::move(transport), network->player_name, scene_name);
+        if (!network_client_->connect(network->host, network->port))
+        {
+            SPDLOG_ERROR("Could not initiate network connection: {}", network_client_->error());
+            network_client_.reset();
+            renderer_.shutdown();
+            window_.destroy();
+            return false;
+        }
+        editor_.set_network_mode(true);
+        SPDLOG_INFO(
+            "Connecting to {}:{} as '{}'", network->host, network->port, network->player_name);
+    }
+
     timer_.reset();
     accumulator_ = 0.0;
     running_ = true;
@@ -191,6 +241,7 @@ void Application::run()
 
     constexpr double fixed_delta_time = sim::FIXED_DELTA_TIME;
     constexpr double max_frame_delta = 0.25;
+    using Clock = std::chrono::steady_clock;
     unsigned int frame_count = 0;
     double fps_elapsed = 0.0;
     double fps = 0.0;
@@ -229,6 +280,20 @@ void Application::run()
             break;
         }
 
+        if (network_client_ != nullptr)
+        {
+            const auto now_ms =
+                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                               Clock::now().time_since_epoch())
+                                               .count());
+            network_client_->pump(now_ms);
+            if (!network_client_->error().empty() && !logged_network_error_)
+            {
+                SPDLOG_ERROR("Network session ended: {}", network_client_->error());
+                logged_network_error_ = true;
+            }
+        }
+
         const double frame_delta = std::min(timer_.tick(), max_frame_delta);
         accumulator_ += frame_delta;
         while (accumulator_ >= fixed_delta_time)
@@ -259,6 +324,11 @@ void Application::shutdown() noexcept
     }
 
     running_ = false;
+    if (network_client_ != nullptr)
+    {
+        network_client_->shutdown();
+        network_client_.reset();
+    }
     renderer_.shutdown();
     window_.destroy();
     shutdown_ = true;
@@ -272,6 +342,46 @@ const platform::Input& Application::input() const noexcept
 
 void Application::update()
 {
+    if (network_client_ != nullptr)
+    {
+        if (!network_client_->ready())
+        {
+            return;
+        }
+        const sim::World& world = simulation_.world();
+        const auto player_entity = network_client_->local_player();
+        if (!world.valid(player_entity) || !world.has<sim::Transform>(player_entity))
+        {
+            return;
+        }
+        const sim::Transform& player = world.get<sim::Transform>(player_entity);
+        const float forward_axis = static_cast<float>(input_.key_down(SDL_SCANCODE_S)) -
+                                   static_cast<float>(input_.key_down(SDL_SCANCODE_W));
+        const float right_axis = static_cast<float>(input_.key_down(SDL_SCANCODE_D)) -
+                                 static_cast<float>(input_.key_down(SDL_SCANCODE_A));
+        sim::InputCommand command{};
+        command.tick = simulation_.tick_count();
+        command.move_x = std::sin(frame_settings_.camera.yaw_radians) * forward_axis +
+                         std::cos(frame_settings_.camera.yaw_radians) * right_axis;
+        command.move_z = std::cos(frame_settings_.camera.yaw_radians) * forward_axis -
+                         std::sin(frame_settings_.camera.yaw_radians) * right_axis;
+        command.aim_yaw = aim_yaw_from_cursor(input_,
+                                              frame_settings_.camera,
+                                              player,
+                                              static_cast<float>(window_.width()),
+                                              static_cast<float>(window_.height()));
+        if (input_.consume_key_pressed(SDL_SCANCODE_SPACE))
+        {
+            command.buttons |= static_cast<std::uint8_t>(game::InputButton::Jump);
+        }
+        if (!network_client_->fixed_tick(command) && !network_client_->error().empty() &&
+            !logged_network_error_)
+        {
+            SPDLOG_ERROR("Network prediction failed: {}", network_client_->error());
+            logged_network_error_ = true;
+        }
+        return;
+    }
     if (!editor_.is_playing())
     {
         return;
@@ -312,16 +422,37 @@ void Application::update()
 void Application::render(double alpha, double frame_delta, double fps)
 {
     const auto frame_started = std::chrono::steady_clock::now();
-    editor_.update(input_, simulation_, frame_settings_, frame_delta, window_.native_handle());
-    const auto player_entity = simulation_.player_entity();
-    if (editor_.is_playing() && simulation_.world().valid(player_entity) &&
+    using Clock = std::chrono::steady_clock;
+    const auto now_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch())
+            .count());
+    if (network_client_ != nullptr)
+    {
+        network_client_->update_remote_render(now_ms);
+    }
+    else
+    {
+        editor_.update(input_, simulation_, frame_settings_, frame_delta, window_.native_handle());
+    }
+    const auto player_entity = network_client_ != nullptr && network_client_->ready()
+                                   ? network_client_->local_player()
+                                   : simulation_.player_entity();
+    if ((network_client_ != nullptr ? network_client_->ready() : editor_.is_playing()) &&
+        simulation_.world().valid(player_entity) &&
         simulation_.world().has<sim::Transform>(player_entity) &&
         simulation_.world().has<sim::PreviousTransform>(player_entity))
     {
-        const sim::Transform interpolated_player =
+        sim::Transform interpolated_player =
             sim::interpolate(simulation_.world().get<sim::PreviousTransform>(player_entity),
                              simulation_.world().get<sim::Transform>(player_entity),
                              static_cast<float>(alpha));
+        if (network_client_ != nullptr)
+        {
+            const game::Vec3 correction = network_client_->render_correction();
+            interpolated_player.position.x += correction.x;
+            interpolated_player.position.y += correction.y;
+            interpolated_player.position.z += correction.z;
+        }
         camera_controller_.update(input_,
                                   {interpolated_player.position.x,
                                    interpolated_player.position.y,
@@ -334,6 +465,21 @@ void Application::render(double alpha, double frame_delta, double fps)
     frame_settings_.light.ambient_strength = light.ambient_strength;
     frame_settings_.fps = fps;
     frame_settings_.frame_time_ms = frame_delta * 1000.0;
+    frame_settings_.network = {};
+    if (network_client_ != nullptr)
+    {
+        const auto& stats = network_client_->stats();
+        frame_settings_.network.active = network_client_->connected();
+        frame_settings_.network.ping_ms = stats.ping_ms;
+        frame_settings_.network.snapshot_loss_percent = stats.snapshot_loss * 100.0;
+        frame_settings_.network.bytes_per_second_in = stats.bytes_per_second_in;
+        frame_settings_.network.bytes_per_second_out = stats.bytes_per_second_out;
+        frame_settings_.network.server_tick_offset = stats.server_tick_offset;
+        frame_settings_.network.server_tick = stats.server_tick;
+        frame_settings_.network.client_tick = stats.client_tick;
+        frame_settings_.network.prediction_corrections = stats.prediction_corrections;
+        frame_settings_.network.interest_entity_count = stats.interest_count;
+    }
     frame_settings_.use_render_instances = true;
     frame_settings_.render_instances.clear();
     frame_settings_.active_chunks.clear();
@@ -342,9 +488,16 @@ void Application::render(double alpha, double frame_delta, double fps)
     const auto& world = simulation_.world();
     for (const auto entity : world.view<sim::Transform, sim::PreviousTransform, sim::MeshRef>())
     {
-        const sim::Transform transform = sim::interpolate(world.get<sim::PreviousTransform>(entity),
-                                                          world.get<sim::Transform>(entity),
-                                                          interpolation);
+        sim::Transform transform = sim::interpolate(world.get<sim::PreviousTransform>(entity),
+                                                    world.get<sim::Transform>(entity),
+                                                    interpolation);
+        if (network_client_ != nullptr && entity == network_client_->local_player())
+        {
+            const game::Vec3 correction = network_client_->render_correction();
+            transform.position.x += correction.x;
+            transform.position.y += correction.y;
+            transform.position.z += correction.z;
+        }
         const sim::MeshRef& mesh_ref = world.get<sim::MeshRef>(entity);
         auto scene = editor_.assets().load(mesh_ref.asset_path);
         if (!scene)

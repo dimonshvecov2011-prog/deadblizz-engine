@@ -22,6 +22,7 @@ find_package(spdlog CONFIG REQUIRED)
 find_package(EnTT CONFIG REQUIRED)
 find_package(Jolt CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(unofficial-enet CONFIG REQUIRED)
 if(DEADBLIZZ_BUILD_CLIENT)
     find_package(fastgltf CONFIG REQUIRED)
     find_package(Stb REQUIRED)
@@ -68,6 +69,31 @@ target_link_libraries(deadblizz_sim PUBLIC deadblizz_core EnTT::EnTT
 add_library(deadblizz_game_shared INTERFACE)
 target_include_directories(deadblizz_game_shared INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/game")
 
+add_library(deadblizz_network_protocol STATIC game/shared/network_protocol.cpp)
+target_include_directories(deadblizz_network_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/game")
+
+add_library(deadblizz_network_client STATIC game/client/network_client.cpp)
+target_include_directories(deadblizz_network_client PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/engine"
+    "${CMAKE_CURRENT_SOURCE_DIR}/game")
+target_link_libraries(deadblizz_network_client PUBLIC
+    deadblizz_sim deadblizz_game_shared deadblizz_net deadblizz_network_protocol)
+
+add_library(deadblizz_network_server STATIC game/server/network_server.cpp)
+target_include_directories(deadblizz_network_server PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/engine"
+    "${CMAKE_CURRENT_SOURCE_DIR}/game")
+target_link_libraries(deadblizz_network_server PUBLIC
+    deadblizz_sim deadblizz_game_shared deadblizz_net deadblizz_network_protocol)
+
+add_library(deadblizz_net STATIC
+    engine/net/transport.cpp
+    engine/net/in_memory_transport.cpp
+    engine/net/lossy_transport.cpp
+)
+target_include_directories(deadblizz_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+target_link_libraries(deadblizz_net PUBLIC unofficial::enet::enet)
+
 if(DEADBLIZZ_BUILD_CLIENT)
     add_library(deadblizz_assets STATIC
         engine/assets/gltf_loader.cpp
@@ -88,8 +114,11 @@ if(DEADBLIZZ_BUILD_CLIENT)
     )
 endif()
 
-add_executable(deadblizz_server game/server/main.cpp)
-target_link_libraries(deadblizz_server PRIVATE deadblizz_core deadblizz_sim deadblizz_game_shared)
+add_executable(deadblizz_server
+    game/server/main.cpp
+)
+target_link_libraries(deadblizz_server PRIVATE
+    deadblizz_core deadblizz_sim deadblizz_game_shared deadblizz_network_server)
 
 if(DEADBLIZZ_BUILD_TESTS)
     enable_testing()
@@ -104,13 +133,30 @@ if(DEADBLIZZ_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/engine"
         "${CMAKE_CURRENT_SOURCE_DIR}/game")
     add_test(NAME deadblizz_scene_tests COMMAND deadblizz_scene_tests)
+    add_executable(deadblizz_network_tests
+        tests/network_protocol_tests.cpp
+        tests/network_transport_tests.cpp
+        tests/network_server_tests.cpp
+        tests/network_client_tests.cpp
+    )
+    target_link_libraries(deadblizz_network_tests PRIVATE
+        deadblizz_network_client deadblizz_network_server Catch2::Catch2WithMain)
+    target_include_directories(deadblizz_network_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/engine"
+        "${CMAKE_CURRENT_SOURCE_DIR}/game")
+    add_test(NAME deadblizz_network_tests COMMAND deadblizz_network_tests)
+    add_executable(deadblizz_net_bot tools/net_bot.cpp)
+    target_link_libraries(deadblizz_net_bot PRIVATE deadblizz_network_client)
+    target_include_directories(deadblizz_net_bot PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/engine"
+        "${CMAKE_CURRENT_SOURCE_DIR}/game")
     if(DEADBLIZZ_BUILD_CLIENT)
         add_executable(deadblizz_asset_tests tests/asset_registry_tests.cpp)
         target_link_libraries(deadblizz_asset_tests PRIVATE deadblizz_assets Catch2::Catch2WithMain)
         target_include_directories(deadblizz_asset_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine")
         add_test(NAME deadblizz_asset_tests COMMAND deadblizz_asset_tests)
     endif()
-    set_tests_properties(deadblizz_sim_tests deadblizz_scene_tests PROPERTIES
+    set_tests_properties(deadblizz_sim_tests deadblizz_scene_tests deadblizz_network_tests PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     if(DEADBLIZZ_BUILD_CLIENT)
         set_tests_properties(deadblizz_asset_tests PROPERTIES
@@ -121,6 +167,15 @@ if(DEADBLIZZ_BUILD_TESTS)
             --validate-only)
     set_tests_properties(deadblizz_server_scene PROPERTIES
         PASS_REGULAR_EXPRESSION "Loaded scene.*7 entities")
+    if(UNIX)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_test(NAME deadblizz_network_smoke
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/net_smoke.py"
+                --server "$<TARGET_FILE:deadblizz_server>"
+                --client "$<TARGET_FILE:deadblizz_net_bot>"
+                --scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/test.dbscene")
+        set_tests_properties(deadblizz_network_smoke PROPERTIES TIMEOUT 60)
+    endif()
 endif()
 
 if(DEADBLIZZ_BUILD_CLIENT)
@@ -194,6 +249,9 @@ if(DEADBLIZZ_BUILD_CLIENT)
             deadblizz_core
             deadblizz_sim
             deadblizz_game_shared
+            deadblizz_network_client
+            deadblizz_net
+            deadblizz_network_protocol
             deadblizz_platform
             deadblizz_renderer
             deadblizz_editor
@@ -282,6 +340,10 @@ endfunction()
 
 deadblizz_configure_warnings(deadblizz_core)
 deadblizz_configure_warnings(deadblizz_sim)
+deadblizz_configure_warnings(deadblizz_net)
+deadblizz_configure_warnings(deadblizz_network_protocol)
+deadblizz_configure_warnings(deadblizz_network_client)
+deadblizz_configure_warnings(deadblizz_network_server)
 if(DEADBLIZZ_BUILD_CLIENT)
     deadblizz_configure_warnings(deadblizz_assets)
 endif()
@@ -289,6 +351,8 @@ deadblizz_configure_warnings(deadblizz_server)
 if(DEADBLIZZ_BUILD_TESTS)
     deadblizz_configure_warnings(deadblizz_sim_tests)
     deadblizz_configure_warnings(deadblizz_scene_tests)
+    deadblizz_configure_warnings(deadblizz_network_tests)
+    deadblizz_configure_warnings(deadblizz_net_bot)
     if(DEADBLIZZ_BUILD_CLIENT)
         deadblizz_configure_warnings(deadblizz_asset_tests)
         if(TARGET deadblizz_editor_tests)

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 namespace db::sim
@@ -79,6 +80,7 @@ void Simulation::reset()
     }
     world_.clear();
     chunk_entities_.clear();
+    network_players_.clear();
     tick_count_ = 0;
     last_command_ = {};
     spawn_player();
@@ -106,6 +108,7 @@ bool Simulation::replace_scene(const SceneDocument& scene, std::string* error)
         }
     }
     chunk_entities_.clear();
+    network_players_.clear();
     player_entity_ = entt::null;
     if (const auto applied = apply_scene(world_, scene); !applied)
     {
@@ -154,16 +157,144 @@ bool Simulation::tick(const InputCommand& command)
         return false;
     }
 
-    last_command_ = command;
+    if (world_.valid(player_entity_) && world_.has<PlayerControlled>(player_entity_))
+    {
+        const EntityInput input{player_entity_, command};
+        return tick(std::span<const EntityInput>(&input, 1));
+    }
+    return tick(std::span<const EntityInput>{});
+}
+
+bool Simulation::tick(std::span<const EntityInput> inputs)
+{
+    std::unordered_set<std::uint32_t> seen_entities;
+    for (const auto& input : inputs)
+    {
+        if (input.command.tick != tick_count_ || !std::isfinite(input.command.move_x) ||
+            !std::isfinite(input.command.move_z) || !std::isfinite(input.command.aim_yaw) ||
+            !world_.valid(input.entity) || !world_.has<PlayerControlled>(input.entity) ||
+            !seen_entities.insert(static_cast<std::uint32_t>(input.entity)).second)
+        {
+            return false;
+        }
+    }
+
+    last_command_ = {};
+    last_command_.tick = tick_count_;
+    for (const auto& input : inputs)
+    {
+        if (input.entity == player_entity_)
+        {
+            last_command_ = input.command;
+            break;
+        }
+    }
     for (const auto entity : world_.view<Transform, PreviousTransform>())
     {
         world_.get<PreviousTransform>(entity).value = world_.get<Transform>(entity);
     }
 
     update_chunk_lifecycle();
-    physics_.step(world_, command, static_cast<float>(FIXED_DELTA_TIME));
+    physics_.step(world_, inputs, static_cast<float>(FIXED_DELTA_TIME));
     ++tick_count_;
     return true;
+}
+
+World::Entity Simulation::add_network_player(std::uint32_t id, game::Vec3 spawn, std::string name)
+{
+    if (id == 0 || network_players_.contains(id))
+    {
+        return entt::null;
+    }
+    for (const auto entity : world_.view<game::NetworkEntityId>())
+    {
+        if (world_.get<game::NetworkEntityId>(entity).value == id)
+        {
+            return entt::null;
+        }
+    }
+
+    World::Entity entity = entt::null;
+    if (world_.valid(player_entity_) && world_.has<PlayerControlled>(player_entity_) &&
+        !world_.has<game::NetworkEntityId>(player_entity_))
+    {
+        entity = player_entity_;
+    }
+    else
+    {
+        for (const auto candidate : world_.view<PlayerControlled>())
+        {
+            if (!world_.has<game::NetworkEntityId>(candidate))
+            {
+                entity = candidate;
+                break;
+            }
+        }
+    }
+
+    if (entity == entt::null)
+    {
+        entity = world_.create();
+        if (entity == entt::null)
+        {
+            return entt::null;
+        }
+        const Transform transform{spawn, {}, {1.0F, 1.0F, 1.0F}};
+        world_.emplace<Transform>(entity, transform);
+        world_.emplace<PreviousTransform>(entity, PreviousTransform{transform});
+        world_.emplace<MeshRef>(entity, MeshRef{"m3_test_scene.gltf", 2});
+        world_.emplace<Collider>(entity,
+                                 Collider{ColliderShape::Capsule,
+                                          {},
+                                          game::PLAYER_CAPSULE_RADIUS,
+                                          game::PLAYER_CAPSULE_HEIGHT});
+        world_.emplace<PlayerControlled>(entity);
+    }
+    if (world_.has<game::NetworkEntityId>(entity))
+    {
+        return entt::null;
+    }
+    world_.get<Name>(entity).value = std::move(name);
+    world_.emplace<game::NetworkEntityId>(entity, game::NetworkEntityId{id});
+    network_players_.emplace(id, entity);
+    if (player_entity_ == entt::null)
+    {
+        player_entity_ = entity;
+    }
+    return entity;
+}
+
+bool Simulation::remove_network_player(std::uint32_t id)
+{
+    const auto found = network_players_.find(id);
+    if (found == network_players_.end())
+    {
+        return false;
+    }
+    const World::Entity entity = found->second;
+    network_players_.erase(found);
+    if (world_.valid(entity) && world_.has<game::NetworkEntityId>(entity) &&
+        world_.get<game::NetworkEntityId>(entity).value == id)
+    {
+        if (player_entity_ == entity)
+        {
+            player_entity_ = entt::null;
+        }
+        world_.destroy(entity);
+    }
+    return true;
+}
+
+World::Entity Simulation::network_player(std::uint32_t id) const noexcept
+{
+    const auto found = network_players_.find(id);
+    if (found == network_players_.end() || !world_.valid(found->second) ||
+        !world_.has<game::NetworkEntityId>(found->second) ||
+        world_.get<game::NetworkEntityId>(found->second).value != id)
+    {
+        return entt::null;
+    }
+    return found->second;
 }
 
 void Simulation::load_chunk_content(ChunkCoord coordinate)
@@ -313,6 +444,22 @@ std::uint64_t Simulation::state_hash() const noexcept
         hash_float(hash, velocity.x);
         hash_float(hash, velocity.y);
         hash_float(hash, velocity.z);
+    }
+    for (const auto entity : world_.view<Transform, PlayerControlled, game::NetworkEntityId>())
+    {
+        hash_u64(hash, world_.get<game::NetworkEntityId>(entity).value);
+        const auto state = physics_.character_state(entity);
+        hash_u64(hash, state.has_value() ? 1U : 0U);
+        if (state.has_value())
+        {
+            hash_float(hash, state->position.x);
+            hash_float(hash, state->position.y);
+            hash_float(hash, state->position.z);
+            hash_float(hash, state->velocity.x);
+            hash_float(hash, state->velocity.y);
+            hash_float(hash, state->velocity.z);
+            hash_u64(hash, state->grounded ? 1U : 0U);
+        }
     }
     hash_u64(hash, static_cast<std::uint64_t>(chunks_.loaded().size()));
     for (const ChunkCoord coordinate : chunks_.loaded())

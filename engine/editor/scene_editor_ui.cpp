@@ -105,6 +105,18 @@ void SceneEditor::build_ui(sim::Simulation& simulation,
     if (!initialized_ || ImGui::GetCurrentContext() == nullptr || viewport_width <= 0.0F ||
         viewport_height <= 0.0F)
         return;
+    if (network_mode_)
+    {
+        ImGui::SetNextWindowPos(ImVec2(230.0F, 26.0F), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.78F);
+        ImGui::Begin("Network session",
+                     nullptr,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGui::TextUnformatted("Online: local Play and scene editing are disabled.");
+        ImGui::End();
+    }
+    ImGui::BeginDisabled(network_mode_);
     if (ImGui::BeginMainMenuBar())
     {
         if (ImGui::BeginMenu("File"))
@@ -830,5 +842,6 @@ void SceneEditor::build_ui(sim::Simulation& simulation,
         ImGui::TextWrapped("%s", status_message_.c_str());
         ImGui::End();
     }
+    ImGui::EndDisabled();
 }
 } // namespace db::editor

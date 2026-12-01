@@ -45,6 +45,20 @@ struct ChunkDisplay
     std::int32_t z{0};
 };
 
+struct NetworkDisplay
+{
+    bool active{false};
+    double ping_ms{0.0};
+    double snapshot_loss_percent{0.0};
+    double bytes_per_second_in{0.0};
+    double bytes_per_second_out{0.0};
+    double server_tick_offset{0.0};
+    std::uint64_t server_tick{0};
+    std::uint64_t client_tick{0};
+    std::uint64_t prediction_corrections{0};
+    std::size_t interest_entity_count{0};
+};
+
 struct FrameSettings
 {
     CameraSettings camera{};
@@ -53,6 +67,7 @@ struct FrameSettings
     double fps{0.0};
     double frame_time_ms{0.0};
     int artificial_fps_limit{0};
+    NetworkDisplay network{};
     bool use_render_instances{false};
     std::vector<RenderInstance> render_instances;
     std::vector<ChunkDisplay> active_chunks;

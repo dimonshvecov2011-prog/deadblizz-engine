@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -103,6 +104,9 @@ template <> class SceneResult<void> final
 };
 
 [[nodiscard]] SceneResult<void> validate_scene(const SceneDocument& scene);
+[[nodiscard]] SceneResult<SceneDocument> parse_scene(std::string_view json);
+[[nodiscard]] std::optional<std::string> serialize_scene(const SceneDocument& scene,
+                                                         std::string* error = nullptr);
 [[nodiscard]] SceneResult<SceneDocument> load_scene_file(const std::filesystem::path& path);
 [[nodiscard]] SceneResult<void> save_scene_file(const std::filesystem::path& path,
                                                 const SceneDocument& scene);

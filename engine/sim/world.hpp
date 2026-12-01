@@ -96,6 +96,16 @@ class World
         return registry_.emplace<Component>(entity, std::forward<Arguments>(arguments)...);
     }
 
+    template <typename Component> bool remove(Entity entity)
+    {
+        if (!registry_.valid(entity) || !registry_.all_of<Component>(entity))
+        {
+            return false;
+        }
+        registry_.remove<Component>(entity);
+        return true;
+    }
+
     template <typename Component> [[nodiscard]] decltype(auto) get(Entity entity)
     {
         return registry_.get<Component>(entity);

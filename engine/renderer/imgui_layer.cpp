@@ -225,6 +225,24 @@ void ImGuiLayer::build_debug_ui(FrameSettings& settings,
             ImGui::Text(
                 "(%d,%d)", settings.active_chunks[index].x, settings.active_chunks[index].z);
         }
+        if (settings.network.active)
+        {
+            ImGui::SeparatorText("Network");
+            ImGui::Text("Ping: %.1f ms    Snapshot loss: %.1f%%",
+                        settings.network.ping_ms,
+                        settings.network.snapshot_loss_percent);
+            ImGui::Text("Bandwidth in/out: %.0f / %.0f B/s",
+                        settings.network.bytes_per_second_in,
+                        settings.network.bytes_per_second_out);
+            ImGui::Text("Server tick: %llu    Client tick: %llu",
+                        static_cast<unsigned long long>(settings.network.server_tick),
+                        static_cast<unsigned long long>(settings.network.client_tick));
+            ImGui::Text("Estimated server/client tick offset: %.2f ticks",
+                        settings.network.server_tick_offset);
+            ImGui::Text("Reconciliation corrections: %llu    Interest entities: %zu",
+                        static_cast<unsigned long long>(settings.network.prediction_corrections),
+                        settings.network.interest_entity_count);
+        }
     }
     ImGui::End();
     if (settings.editor_ui_callback)
