@@ -1,0 +1,165 @@
+{
+  "format": "deadblizz_scene",
+  "version": 1,
+  "directional_light": {
+    "direction": [0.35, 1.0, 0.45],
+    "color": [1.0, 0.92, 0.78],
+    "ambient_strength": 0.28
+  },
+  "entities": [
+    {
+      "id": 1,
+      "name": "Player",
+      "components": {
+        "Transform": {
+          "position": [0.0, 0.9, 4.0],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [1.0, 1.0, 1.0]
+        },
+        "MeshRef": {
+          "asset_path": "m3_test_scene.gltf",
+          "mesh_index": 2
+        },
+        "Collider": {
+          "shape": "capsule",
+          "half_extents": [0.0, 0.0, 0.0],
+          "radius": 0.4,
+          "height": 1.8
+        },
+        "PlayerControlled": {}
+      }
+    },
+    {
+      "id": 2,
+      "name": "Ground",
+      "components": {
+        "Transform": {
+          "position": [0.0, -0.1, 0.0],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [3.2, 1.0, 3.2]
+        },
+        "MeshRef": {
+          "asset_path": "m3_test_scene.gltf",
+          "mesh_index": 0
+        },
+        "Collider": {
+          "shape": "box",
+          "half_extents": [10.0, 0.1, 10.0],
+          "radius": 0.0,
+          "height": 0.0
+        },
+        "StaticBody": {}
+      }
+    },
+    {
+      "id": 3,
+      "name": "Crate 1",
+      "components": {
+        "Transform": {
+          "position": [-3.2, 0.45, -1.7],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [1.2, 0.9, 1.0]
+        },
+        "MeshRef": {
+          "asset_path": "m3_test_scene.gltf",
+          "mesh_index": 1
+        },
+        "Collider": {
+          "shape": "box",
+          "half_extents": [0.5, 0.5, 0.5],
+          "radius": 0.0,
+          "height": 0.0
+        },
+        "StaticBody": {}
+      }
+    },
+    {
+      "id": 4,
+      "name": "Crate 2",
+      "components": {
+        "Transform": {
+          "position": [-1.1, 0.55, -2.0],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [1.15, 1.1, 1.05]
+        },
+        "MeshRef": {
+          "asset_path": "m3_test_scene.gltf",
+          "mesh_index": 1
+        },
+        "Collider": {
+          "shape": "box",
+          "half_extents": [0.5, 0.5, 0.5],
+          "radius": 0.0,
+          "height": 0.0
+        },
+        "StaticBody": {}
+      }
+    },
+    {
+      "id": 5,
+      "name": "Crate 3",
+      "components": {
+        "Transform": {
+          "position": [-1.1, 1.62, -2.0],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [0.88, 1.0, 0.9]
+        },
+        "MeshRef": {
+          "asset_path": "m3_test_scene.gltf",
+          "mesh_index": 1
+        },
+        "Collider": {
+          "shape": "box",
+          "half_extents": [0.5, 0.5, 0.5],
+          "radius": 0.0,
+          "height": 0.0
+        },
+        "StaticBody": {}
+      }
+    },
+    {
+      "id": 6,
+      "name": "Crate 4",
+      "components": {
+        "Transform": {
+          "position": [2.4, 0.65, -1.5],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [1.35, 1.3, 1.25]
+        },
+        "MeshRef": {
+          "asset_path": "m3_test_scene.gltf",
+          "mesh_index": 1
+        },
+        "Collider": {
+          "shape": "box",
+          "half_extents": [0.5, 0.5, 0.5],
+          "radius": 0.0,
+          "height": 0.0
+        },
+        "StaticBody": {}
+      }
+    },
+    {
+      "id": 7,
+      "name": "Crate 5",
+      "components": {
+        "Transform": {
+          "position": [3.7, 0.4, 2.4],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [0.95, 0.8, 0.95]
+        },
+        "MeshRef": {
+          "asset_path": "m3_test_scene.gltf",
+          "mesh_index": 1
+        },
+        "Collider": {
+          "shape": "box",
+          "half_extents": [0.5, 0.5, 0.5],
+          "radius": 0.0,
+          "height": 0.0
+        },
+        "StaticBody": {}
+      }
+    }
+  ]
+}

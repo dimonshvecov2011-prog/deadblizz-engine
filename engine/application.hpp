@@ -1,13 +1,16 @@
 #pragma once
 
-#include "client/gltf_test_chunk_loader.hpp"
 #include "core/timer.hpp"
+#include "editor/scene_editor.hpp"
 #include "platform/input.hpp"
 #include "platform/window.hpp"
 #include "renderer/camera_controller.hpp"
 #include "renderer/render_settings.hpp"
 #include "renderer/renderer.hpp"
 #include "sim/simulation.hpp"
+
+#include <string>
+#include <unordered_set>
 
 namespace db
 {
@@ -29,9 +32,10 @@ class Application
     renderer::CameraController camera_controller_;
     platform::Input input_;
     core::Timer timer_;
-    client::GltfTestChunkLoader chunk_loader_;
     sim::Simulation simulation_;
+    editor::SceneEditor editor_;
     renderer::FrameSettings frame_settings_{};
+    std::unordered_set<std::string> logged_asset_errors_;
     double accumulator_{0.0};
     bool running_{false};
     bool initialized_{false};

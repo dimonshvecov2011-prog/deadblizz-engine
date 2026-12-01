@@ -2,9 +2,8 @@ cmake_minimum_required(VERSION 3.25)
 
 option(DEADBLIZZ_BUILD_CLIENT "Build the SDL3/Vulkan client" ON)
 option(DEADBLIZZ_BUILD_TESTS "Build headless simulation tests" ON)
-list(APPEND VCPKG_MANIFEST_FEATURES assets)
 if(DEADBLIZZ_BUILD_CLIENT)
-    list(APPEND VCPKG_MANIFEST_FEATURES client)
+    list(APPEND VCPKG_MANIFEST_FEATURES assets client)
 endif()
 
 if(DEFINED ENV{VCPKG_ROOT} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
@@ -22,6 +21,7 @@ option(DEADBLIZZ_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 find_package(spdlog CONFIG REQUIRED)
 find_package(EnTT CONFIG REQUIRED)
 find_package(Jolt CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 if(DEADBLIZZ_BUILD_CLIENT)
     find_package(fastgltf CONFIG REQUIRED)
     find_package(Stb REQUIRED)
@@ -29,6 +29,7 @@ endif()
 if(DEADBLIZZ_BUILD_CLIENT)
     find_package(SDL3 CONFIG REQUIRED)
     find_package(imgui CONFIG REQUIRED)
+    find_package(imguizmo CONFIG REQUIRED)
     find_package(volk CONFIG REQUIRED)
     find_package(VulkanHeaders CONFIG REQUIRED)
     find_package(VulkanMemoryAllocator CONFIG REQUIRED)
@@ -52,6 +53,8 @@ target_link_libraries(deadblizz_core PUBLIC spdlog::spdlog)
 
 add_library(deadblizz_sim STATIC
     engine/sim/simulation.cpp
+    engine/sim/scene.cpp
+    engine/sim/scene_history.cpp
     engine/sim/chunks.cpp
     engine/sim/physics_world.cpp
 )
@@ -59,16 +62,30 @@ target_include_directories(deadblizz_sim PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/engine"
     "${CMAKE_CURRENT_SOURCE_DIR}/game"
 )
-target_link_libraries(deadblizz_sim PUBLIC deadblizz_core EnTT::EnTT PRIVATE Jolt::Jolt)
+target_link_libraries(deadblizz_sim PUBLIC deadblizz_core EnTT::EnTT
+    PRIVATE Jolt::Jolt nlohmann_json::nlohmann_json)
 
 add_library(deadblizz_game_shared INTERFACE)
 target_include_directories(deadblizz_game_shared INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/game")
 
 if(DEADBLIZZ_BUILD_CLIENT)
-    add_library(deadblizz_assets STATIC engine/assets/gltf_loader.cpp)
+    add_library(deadblizz_assets STATIC
+        engine/assets/gltf_loader.cpp
+        engine/assets/asset_registry.cpp
+    )
     target_include_directories(deadblizz_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
     target_include_directories(deadblizz_assets SYSTEM PRIVATE "${Stb_INCLUDE_DIR}")
     target_link_libraries(deadblizz_assets PRIVATE fastgltf::fastgltf)
+
+    add_library(deadblizz_platform STATIC
+        engine/platform/input.cpp
+        engine/platform/window.cpp
+    )
+    target_include_directories(deadblizz_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+    target_link_libraries(deadblizz_platform
+        PUBLIC SDL3::SDL3
+        PRIVATE deadblizz_core
+    )
 endif()
 
 add_executable(deadblizz_server game/server/main.cpp)
@@ -81,6 +98,29 @@ if(DEADBLIZZ_BUILD_TESTS)
     target_link_libraries(deadblizz_sim_tests PRIVATE deadblizz_sim Catch2::Catch2WithMain)
     target_include_directories(deadblizz_sim_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine")
     add_test(NAME deadblizz_sim_tests COMMAND deadblizz_sim_tests)
+    add_executable(deadblizz_scene_tests tests/scene_tests.cpp)
+    target_link_libraries(deadblizz_scene_tests PRIVATE deadblizz_sim Catch2::Catch2WithMain)
+    target_include_directories(deadblizz_scene_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/engine"
+        "${CMAKE_CURRENT_SOURCE_DIR}/game")
+    add_test(NAME deadblizz_scene_tests COMMAND deadblizz_scene_tests)
+    if(DEADBLIZZ_BUILD_CLIENT)
+        add_executable(deadblizz_asset_tests tests/asset_registry_tests.cpp)
+        target_link_libraries(deadblizz_asset_tests PRIVATE deadblizz_assets Catch2::Catch2WithMain)
+        target_include_directories(deadblizz_asset_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+        add_test(NAME deadblizz_asset_tests COMMAND deadblizz_asset_tests)
+    endif()
+    set_tests_properties(deadblizz_sim_tests deadblizz_scene_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(DEADBLIZZ_BUILD_CLIENT)
+        set_tests_properties(deadblizz_asset_tests PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+    add_test(NAME deadblizz_server_scene
+        COMMAND deadblizz_server --scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/test.dbscene"
+            --validate-only)
+    set_tests_properties(deadblizz_server_scene PROPERTIES
+        PASS_REGULAR_EXPRESSION "Loaded scene.*7 entities")
 endif()
 
 if(DEADBLIZZ_BUILD_CLIENT)
@@ -97,6 +137,7 @@ if(DEADBLIZZ_BUILD_CLIENT)
         engine/renderer/scene_renderer.cpp
         engine/renderer/scene_renderer_record.cpp
         engine/renderer/scene_renderer_resources.cpp
+        engine/renderer/scene_renderer_assets.cpp
         engine/renderer/scene_renderer_shadow.cpp
         engine/renderer/imgui_layer.cpp
     )
@@ -114,12 +155,37 @@ if(DEADBLIZZ_BUILD_CLIENT)
             imgui::imgui
     )
 
+    add_library(deadblizz_editor STATIC
+        engine/editor/scene_editor.cpp
+        engine/editor/scene_editor_ui.cpp
+        engine/editor/editor_math.cpp
+    )
+    target_include_directories(deadblizz_editor PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+    target_link_libraries(deadblizz_editor
+        PUBLIC
+            deadblizz_sim
+            deadblizz_game_shared
+            deadblizz_assets
+            deadblizz_platform
+            deadblizz_renderer
+        PRIVATE
+            imgui::imgui
+            imguizmo::imguizmo
+    )
+    if(DEADBLIZZ_BUILD_TESTS)
+        add_executable(deadblizz_editor_tests tests/editor_tests.cpp)
+        target_link_libraries(deadblizz_editor_tests PRIVATE deadblizz_editor Catch2::Catch2WithMain)
+        target_include_directories(deadblizz_editor_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/engine"
+            "${CMAKE_CURRENT_SOURCE_DIR}/game")
+        add_test(NAME deadblizz_editor_tests COMMAND deadblizz_editor_tests)
+        set_tests_properties(deadblizz_editor_tests PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+
     add_library(deadblizz_engine STATIC
         engine/application.cpp
         engine/renderer/camera_controller.cpp
-        engine/platform/input.cpp
-        engine/platform/window.cpp
-        game/client/gltf_test_chunk_loader.cpp
     )
     add_library(Deadblizz::Engine ALIAS deadblizz_engine)
     target_include_directories(deadblizz_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine")
@@ -128,7 +194,9 @@ if(DEADBLIZZ_BUILD_CLIENT)
             deadblizz_core
             deadblizz_sim
             deadblizz_game_shared
+            deadblizz_platform
             deadblizz_renderer
+            deadblizz_editor
         PRIVATE
             deadblizz_assets
     )
@@ -200,7 +268,7 @@ endif()
 
 function(deadblizz_configure_warnings target_name)
     if(MSVC)
-        target_compile_options(${target_name} PRIVATE /W4)
+        target_compile_options(${target_name} PRIVATE /utf-8 /W4)
         if(DEADBLIZZ_WARNINGS_AS_ERRORS)
             target_compile_options(${target_name} PRIVATE /WX)
         endif()
@@ -220,9 +288,18 @@ endif()
 deadblizz_configure_warnings(deadblizz_server)
 if(DEADBLIZZ_BUILD_TESTS)
     deadblizz_configure_warnings(deadblizz_sim_tests)
+    deadblizz_configure_warnings(deadblizz_scene_tests)
+    if(DEADBLIZZ_BUILD_CLIENT)
+        deadblizz_configure_warnings(deadblizz_asset_tests)
+        if(TARGET deadblizz_editor_tests)
+            deadblizz_configure_warnings(deadblizz_editor_tests)
+        endif()
+    endif()
 endif()
 if(DEADBLIZZ_BUILD_CLIENT)
     deadblizz_configure_warnings(deadblizz_renderer)
+    deadblizz_configure_warnings(deadblizz_platform)
+    deadblizz_configure_warnings(deadblizz_editor)
     deadblizz_configure_warnings(deadblizz_engine)
     deadblizz_configure_warnings(deadblizz)
 endif()

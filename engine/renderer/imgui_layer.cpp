@@ -188,7 +188,7 @@ void ImGuiLayer::build_debug_ui(FrameSettings& settings,
     ImGui::SetNextWindowPos(ImVec2(14.0F, 14.0F), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(450.0F, 540.0F), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowBgAlpha(0.86F);
-    if (ImGui::Begin("Deadblizz - M4 scene"))
+    if (ImGui::Begin("Deadblizz - M5b editor"))
     {
         ImGui::Text("FPS: %.1f    Frame: %.2f ms", settings.fps, settings.frame_time_ms);
         ImGui::SliderInt("Artificial FPS limit", &settings.artificial_fps_limit, 0, 240);
@@ -227,6 +227,10 @@ void ImGuiLayer::build_debug_ui(FrameSettings& settings,
         }
     }
     ImGui::End();
+    if (settings.editor_ui_callback)
+    {
+        settings.editor_ui_callback();
+    }
     ImGui::Render();
 }
 

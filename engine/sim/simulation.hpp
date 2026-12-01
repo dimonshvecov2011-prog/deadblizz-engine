@@ -2,12 +2,14 @@
 
 #include "sim/chunks.hpp"
 #include "sim/physics_world.hpp"
+#include "sim/scene.hpp"
 #include "sim/tick_rate.hpp"
 #include "sim/world.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -35,6 +37,7 @@ class Simulation final
   public:
     Simulation();
     void reset();
+    [[nodiscard]] bool replace_scene(const SceneDocument& scene, std::string* error = nullptr);
     void tick();
     [[nodiscard]] bool tick(const InputCommand& command);
     void fixed_update()
@@ -84,6 +87,14 @@ class Simulation final
         return player_entity_;
     }
     [[nodiscard]] std::size_t chunk_entity_count(ChunkCoord coordinate) const noexcept;
+    [[nodiscard]] const game::DirectionalLight& directional_light() const noexcept
+    {
+        return directional_light_;
+    }
+    [[nodiscard]] bool uses_authored_scene() const noexcept
+    {
+        return authored_scene_;
+    }
 
   private:
     void spawn_player();
@@ -98,6 +109,8 @@ class Simulation final
     World::Entity player_entity_{};
     std::unordered_map<ChunkCoord, std::vector<World::Entity>, ChunkCoordHash> chunk_entities_;
     InputCommand last_command_{};
+    game::DirectionalLight directional_light_{};
     std::uint64_t tick_count_{0};
+    bool authored_scene_{false};
 };
 } // namespace db::sim

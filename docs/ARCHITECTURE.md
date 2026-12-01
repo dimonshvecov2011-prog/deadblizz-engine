@@ -7,11 +7,15 @@
   transform snapshots and chunk streaming.
 - `deadblizz_game_shared`: common components, `InputCommand`, game rules and physics constants used by
   both executables.
-- `deadblizz_assets`: CPU-only glTF 2.0 and image loading into mesh, image and material data.
+- `deadblizz_assets`: CPU-only glTF 2.0 and image loading into mesh, image and material data, plus a
+  recursive `.gltf` registry and CPU mesh bounds.
+- `deadblizz_platform`: client-only SDL3 window and input implementation.
 - `deadblizz_renderer`: client-only Vulkan 1.3 renderer using SDL3 surfaces, Volk, VMA, dynamic
   rendering and synchronization2.
-- `deadblizz_engine` / `deadblizz`: client-only application, SDL3 platform, camera follow/zoom, glTF
-  test-scene loader and renderer.
+- `deadblizz_editor`: client-only scene authoring UI; depends on sim scene data, assets, platform,
+  renderer and Dear ImGui, never the reverse.
+- `deadblizz_engine` / `deadblizz`: client-only application, Edit/Play loop, editor integration and
+  player-follow camera.
 - `deadblizz_server`: console-only dedicated server; links only core, simulation and shared game code.
 - `engine/net`: reserved for the future transport/session layer.
 
@@ -29,9 +33,11 @@ adapter. Vulkan headers and loader code belong only to `engine/renderer`.
 
 `engine/assets` MUST NOT depend on SDL, Vulkan, ImGui, VMA or renderer types. It uses fastgltf and
 stb_image to decode a glTF 2.0 scene into CPU-owned `MeshData`, `ImageData` and `MaterialData`.
-The renderer owns all GPU allocation, staging uploads, image views, mipmaps, samplers, descriptors and
-per-frame uniform buffers; it consumes the CPU structures but does not move graphics dependencies
-back into `engine/assets`.
+`AssetRegistry` recursively discovers relative `.gltf` paths, loads on demand, caches CPU scenes and
+computes mesh AABBs without graphics dependencies. The renderer owns all GPU allocation, staging
+uploads, image views, mipmaps, samplers, descriptors and per-frame uniform buffers; it caches uploaded
+meshes by asset path and consumes CPU structures without moving graphics dependencies back into
+`engine/assets`.
 
 The loader handles static glTF 2.0 triangle primitives with positions, normals (generated when absent),
 `TEXCOORD_0`, base-color factors and base-color images. Skinning, animation, morph targets/weights,
@@ -77,6 +83,25 @@ active radius plus a larger hysteresis/retention radius. Its deterministic `last
 `last_unloaded()` lists are delivered to an optional `IChunkLoader`; the headless server may leave the
 loader unset.
 
+## Versioned scenes
+
+The `.dbscene` file is versioned JSON decoded and validated in `engine/sim/scene.*`; the codec does not
+include or link SDL, Vulkan, ImGui or `engine/editor`. Version 1 stores a stable nonzero `uint64` entity
+ID (separate from EnTT handles), name, transform, path-based `MeshRef`, collider, `StaticBody`,
+`PlayerControlled` and directional-light parameters. Unknown versions/components, malformed IDs,
+invalid values and unsafe asset paths are rejected with an error rather than crashing. Applying a scene
+rebuilds the ECS world while preserving stable IDs.
+
+`SceneHistory` stores bounded before/after document snapshots (default 256, minimum capacity 100) for
+Undo/Redo. The client editor owns file operations and authoring UI. Edit mode does not advance the
+simulation; Play runs the same fixed-tick `Simulation`, and Stop restores the captured authored-scene
+snapshot so runtime changes are not saved. CPU picking uses registry mesh bounds and transform math;
+the renderer continues to own GPU uploads and drawing.
+
+`deadblizz_server --scene <path>` loads the same `.dbscene`, applies it to the headless simulation and
+performs a bootstrap tick so Jolt creates the scene's physics bodies. `--validate-only` exits after
+loading and reports the entity count. Neither scene codec nor server links the editor or client targets.
+
 ## Vulkan renderer
 
 `deadblizz_renderer` owns the Vulkan instance, optional Debug validation messenger, SDL surface,
@@ -111,4 +136,6 @@ logs player position once per second. It remains headless and has no SDL/Vulkan/
 
 `DEADBLIZZ_BUILD_TESTS` adds Catch2/CTest coverage for repeated command-stream state hashes in one
 process, crate collision, chunk unload removing static physics bodies, transform interpolation and
-chunk hysteresis/load-unload behavior.
+chunk hysteresis/load-unload behavior. Scene tests cover JSON round-trip and canonical hash, stable IDs,
+malformed/version errors, 120 Undo/Redo steps, Play/Stop restoration and server loading of the test
+scene. Client tests cover asset discovery, lazy glTF loading/cache reuse and CPU bounds.

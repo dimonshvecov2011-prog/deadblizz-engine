@@ -297,6 +297,11 @@ void SceneRenderer::shutdown() noexcept
         vkDestroySampler(context_.device(), sampler_, nullptr);
     }
     sampler_ = VK_NULL_HANDLE;
+    if (context_.device() != VK_NULL_HANDLE && shadow_sampler_ != VK_NULL_HANDLE)
+    {
+        vkDestroySampler(context_.device(), shadow_sampler_, nullptr);
+    }
+    shadow_sampler_ = VK_NULL_HANDLE;
     for (FrameResources& resource : frame_resources_)
     {
         if (resource.mapped_uniform != nullptr && context_.allocator() != VK_NULL_HANDLE)
@@ -311,7 +316,9 @@ void SceneRenderer::shutdown() noexcept
     swapchain_.destroy();
     meshes_.clear();
     textures_.clear();
+    scene_registrations_.clear();
     material_factors_.clear();
+    material_parameters_.clear();
     material_texture_indices_.clear();
     upload_context_.destroy();
     frame_context_.destroy();

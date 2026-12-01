@@ -3,6 +3,9 @@
 #include "render_settings.hpp"
 #include "scene_renderer.hpp"
 #include <SDL3/SDL.h>
+#include <cstdint>
+#include <optional>
+#include <string_view>
 
 namespace db::renderer
 {
@@ -41,6 +44,11 @@ class Renderer final
     [[nodiscard]] bool is_suspended() const noexcept
     {
         return implementation_.is_suspended();
+    }
+    [[nodiscard]] std::optional<std::uint32_t> resolve_mesh(
+        std::string_view path, const deadblizz::assets::SceneData& scene, std::uint32_t index)
+    {
+        return implementation_.resolve_mesh(path, scene, index);
     }
 
   private:
