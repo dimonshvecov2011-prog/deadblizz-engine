@@ -77,6 +77,19 @@ Linux:
 ./build/debug/deadblizz_server --scene assets/scenes/test.dbscene --validate-only
 ```
 
+Для сетевой игры запустите авторитетный сервер и два клиента в отдельных терминалах. После рукопожатия сервер передаёт клиенту проверенное описание `.dbscene`; glTF-ассеты, на которые ссылается сцена, должны быть установлены у клиента:
+
+```sh
+./build/debug/deadblizz_server --scene assets/scenes/test.dbscene --port 7777 --max-players 16
+./build/debug/deadblizz --connect 127.0.0.1:7777 --name Alice
+./build/debug/deadblizz --connect 127.0.0.1:7777 --name Bob
+```
+
+Для тестирования сетевых условий клиент принимает `--sim-latency-ms <n>` и
+`--sim-loss-percent <0..100>`, например `--connect 127.0.0.1:7777 --name Alice
+--sim-latency-ms 100 --sim-loss-percent 5`. Схема сообщений, prediction/reconciliation,
+interest management и ограничения описаны в [`docs/NETWORK.md`](docs/NETWORK.md).
+
 Windows (генератор Visual Studio):
 
 ```powershell
@@ -107,7 +120,7 @@ engine/platform/      Клиентская SDL3-платформа, окно и 
 engine/assets/        CPU-only glTF 2.0 loader, реестр и mesh bounds
 engine/renderer/      Vulkan context, SceneRenderer, ImGuiLayer и графические ресурсы
 engine/editor/        Клиентский редактор сцен, gizmo, picking и история изменений
-engine/net/           Будущий сетевой транспорт (placeholder)
+engine/net/           ITransport, ENet и симуляторы транспортных условий
 engine/sim/           Общая EnTT ECS-симуляция, Jolt Physics, ввод-команды и чанки
 game/client/          Точка входа клиента
 game/server/          Выделенный headless-сервер с scripted bot
@@ -125,4 +138,4 @@ docs/ARCHITECTURE.md  Ограничения зависимостей и схе�
 
 ## CI и форматирование
 
-GitHub Actions собирает клиент в Debug и Release на `ubuntu-latest` и `windows-latest`, запускает CTest, а также отдельно собирает headless-сервер и тесты без графических зависимостей. Тесты включают replay/hash команд, столкновение игрока с ящиком, удаление коллайдеров при выгрузке чанка, интерполяцию, hysteresis, round-trip/hash и стабильные ID `.dbscene`, ошибки версии/данных, 120 Undo/Redo шагов, восстановление Play/Stop, серверную загрузку тестовой сцены и клиентский asset registry. Формат C++ задаётся в `.clang-format`.
+GitHub Actions собирает клиент в Debug и Release на `ubuntu-latest` и `windows-latest`, запускает CTest, а также отдельно собирает headless-сервер, сетевые тесты и бота без графических зависимостей. CTest включает protocol/transport tests, server/client in-memory tests и 30-секундный localhost ENet smoke с двумя ботами, начинающими без локальной сцены; smoke проверяет взаимную видимость и сравнивает prediction с авторитетным snapshot. Отдельный детерминированный headless-тест проверяет схождение prediction и плавность remote movement при 100 мс задержки и 5% потерь. Формат C++ задаётся в `.clang-format`.

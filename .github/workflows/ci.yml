@@ -41,7 +41,16 @@ jobs:
       - name: Bootstrap vcpkg (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+        run: |
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & .\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -lt 3) {
+              Write-Warning "vcpkg bootstrap failed (attempt $attempt/3); retrying in $($attempt * 5) seconds."
+              Start-Sleep -Seconds ($attempt * 5)
+            }
+          }
+          exit 1
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
@@ -80,7 +89,7 @@ jobs:
         run: cmake -S . -B build/server-only -DCMAKE_BUILD_TYPE=Release -DDEADBLIZZ_BUILD_CLIENT=OFF -DVCPKG_OVERLAY_PORTS=cmake/vcpkg-overlays
 
       - name: Build headless server
-        run: cmake --build build/server-only --target deadblizz_server deadblizz_sim_tests deadblizz_scene_tests --parallel
+        run: cmake --build build/server-only --target deadblizz_server deadblizz_sim_tests deadblizz_scene_tests deadblizz_network_tests deadblizz_net_bot --parallel
 
       - name: Run headless simulation tests
         run: ctest --test-dir build/server-only --output-on-failure
@@ -88,7 +97,8 @@ jobs:
       - name: Check dynamic dependencies
         run: |
           ldd build/server-only/deadblizz_server | tee build/server-only/ldd.txt
-          if grep -Eiq 'lib(SDL3?|vulkan|imgui)' build/server-only/ldd.txt; then
+          ldd build/server-only/deadblizz_net_bot | tee build/server-only/net-bot-ldd.txt
+          if grep -Eiq 'lib(SDL3?|vulkan|imgui)' build/server-only/ldd.txt build/server-only/net-bot-ldd.txt; then
             echo 'Headless server unexpectedly links a graphics dependency.' >&2
             exit 1
           fi

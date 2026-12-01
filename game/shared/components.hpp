@@ -20,6 +20,12 @@ struct StableEntityId
     friend constexpr bool operator==(const StableEntityId&, const StableEntityId&) = default;
 };
 
+struct NetworkEntityId
+{
+    std::uint32_t value{0};
+    friend constexpr bool operator==(const NetworkEntityId&, const NetworkEntityId&) = default;
+};
+
 struct Name
 {
     std::string value;

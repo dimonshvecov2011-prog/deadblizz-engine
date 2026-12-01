@@ -405,6 +405,57 @@ SceneResult<void> validate_scene(const SceneDocument& scene)
     return SceneResult<void>::success();
 }
 
+SceneResult<SceneDocument> parse_scene(std::string_view json)
+{
+    try
+    {
+        auto parsed = parse_document(Json::parse(json));
+        if (!parsed)
+        {
+            return SceneResult<SceneDocument>::failure(parsed.error());
+        }
+        return parsed;
+    }
+    catch (const nlohmann::json::exception& error)
+    {
+        return SceneResult<SceneDocument>::failure(std::string("invalid .dbscene JSON: ") +
+                                                   error.what());
+    }
+    catch (const std::exception& error)
+    {
+        return SceneResult<SceneDocument>::failure(std::string("failed parsing .dbscene: ") +
+                                                   error.what());
+    }
+}
+
+std::optional<std::string> serialize_scene(const SceneDocument& scene, std::string* error)
+{
+    if (error != nullptr)
+    {
+        error->clear();
+    }
+    if (auto result = validate_scene(scene); !result)
+    {
+        if (error != nullptr)
+        {
+            *error = result.error();
+        }
+        return std::nullopt;
+    }
+    try
+    {
+        return scene_json(scene).dump();
+    }
+    catch (const std::exception& exception)
+    {
+        if (error != nullptr)
+        {
+            *error = std::string("failed serializing .dbscene: ") + exception.what();
+        }
+        return std::nullopt;
+    }
+}
+
 SceneResult<SceneDocument> load_scene_file(const std::filesystem::path& path)
 {
     std::ifstream file(path, std::ios::binary);

@@ -40,6 +40,11 @@ class Simulation final
     [[nodiscard]] bool replace_scene(const SceneDocument& scene, std::string* error = nullptr);
     void tick();
     [[nodiscard]] bool tick(const InputCommand& command);
+    [[nodiscard]] bool tick(std::span<const EntityInput> inputs);
+    [[nodiscard]] World::Entity
+    add_network_player(std::uint32_t id, game::Vec3 spawn, std::string name);
+    [[nodiscard]] bool remove_network_player(std::uint32_t id);
+    [[nodiscard]] World::Entity network_player(std::uint32_t id) const noexcept;
     void fixed_update()
     {
         tick();
@@ -108,6 +113,7 @@ class Simulation final
     IChunkLoader* chunk_loader_{nullptr};
     World::Entity player_entity_{};
     std::unordered_map<ChunkCoord, std::vector<World::Entity>, ChunkCoordHash> chunk_entities_;
+    std::unordered_map<std::uint32_t, World::Entity> network_players_;
     InputCommand last_command_{};
     game::DirectionalLight directional_light_{};
     std::uint64_t tick_count_{0};

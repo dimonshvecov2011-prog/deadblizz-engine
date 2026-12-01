@@ -8,7 +8,8 @@
     "entt",
     "catch2",
     "joltphysics",
-    "nlohmann-json"
+    "nlohmann-json",
+    "enet"
   ],
   "features": {
     "assets": {

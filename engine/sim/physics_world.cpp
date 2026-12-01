@@ -23,8 +23,10 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace db::sim
 {
@@ -140,6 +142,7 @@ struct PhysicsWorld::Impl
     {
         JPH::RefConst<JPH::Shape> shape;
         std::unique_ptr<JPH::CharacterVirtual> character;
+        std::optional<bool> grounded_override;
     };
 
     Impl() : temp_allocator(TEMP_ALLOCATOR_BYTES)
@@ -328,7 +331,7 @@ struct PhysicsWorld::Impl
         }
     }
 
-    void update_characters(World& world, const game::InputCommand& command, float delta_time)
+    void update_characters(World& world, std::span<const EntityInput> commands, float delta_time)
     {
         for (const auto entity : world.view<game::Transform, game::PlayerControlled>())
         {
@@ -340,6 +343,12 @@ struct PhysicsWorld::Impl
 
             auto& character = *found->second.character;
             auto& transform = world.get<game::Transform>(entity);
+            const auto command_entry =
+                std::find_if(commands.begin(),
+                             commands.end(),
+                             [entity](const EntityInput& input) { return input.entity == entity; });
+            const game::InputCommand command =
+                command_entry == commands.end() ? game::InputCommand{} : command_entry->command;
             const float x = std::clamp(command.move_x, -1.0F, 1.0F);
             const float z = std::clamp(command.move_z, -1.0F, 1.0F);
             const float input_length = std::sqrt(x * x + z * z);
@@ -351,7 +360,10 @@ struct PhysicsWorld::Impl
             velocity.SetX(move_towards(velocity.GetX(), target_x, acceleration));
             velocity.SetZ(move_towards(velocity.GetZ(), target_z, acceleration));
 
-            const bool on_ground = character.IsSupported();
+            // CharacterVirtual has no grounded setter; consume a one-update controller override.
+            const bool on_ground =
+                found->second.grounded_override.value_or(character.IsSupported());
+            found->second.grounded_override.reset();
             if (command.pressed(game::InputButton::Jump) && on_ground)
             {
                 velocity.SetY(game::PLAYER_JUMP_SPEED);
@@ -416,6 +428,16 @@ PhysicsWorld::~PhysicsWorld() = default;
 
 void PhysicsWorld::step(World& world, const game::InputCommand& command, float delta_time)
 {
+    std::vector<EntityInput> commands;
+    for (const auto entity : world.view<game::Transform, game::PlayerControlled>())
+    {
+        commands.push_back({entity, command});
+    }
+    step(world, commands, delta_time);
+}
+
+void PhysicsWorld::step(World& world, std::span<const EntityInput> commands, float delta_time)
+{
     if (!std::isfinite(delta_time) || delta_time <= 0.0F)
     {
         SPDLOG_ERROR("Jolt physics requires a positive finite fixed timestep, received {}",
@@ -431,7 +453,7 @@ void PhysicsWorld::step(World& world, const game::InputCommand& command, float d
         SPDLOG_ERROR("Jolt physics update reported error flags {}",
                      static_cast<unsigned int>(result));
     }
-    impl_->update_characters(world, command, delta_time);
+    impl_->update_characters(world, commands, delta_time);
 }
 
 void PhysicsWorld::clear() noexcept
@@ -465,5 +487,46 @@ game::Vec3 PhysicsWorld::character_velocity(World::Entity entity) const noexcept
     }
     const JPH::Vec3 velocity = found->second.character->GetLinearVelocity();
     return {velocity.GetX(), velocity.GetY(), velocity.GetZ()};
+}
+
+std::optional<PhysicsWorld::CharacterState>
+PhysicsWorld::character_state(World::Entity entity) const noexcept
+{
+    if (impl_ == nullptr)
+    {
+        return std::nullopt;
+    }
+    const auto found = impl_->characters.find(entity_key(entity));
+    if (found == impl_->characters.end() || found->second.character == nullptr)
+    {
+        return std::nullopt;
+    }
+    const JPH::RVec3 position = found->second.character->GetPosition();
+    const JPH::Vec3 velocity = found->second.character->GetLinearVelocity();
+    return CharacterState{{static_cast<float>(position.GetX()),
+                           static_cast<float>(position.GetY()),
+                           static_cast<float>(position.GetZ())},
+                          {velocity.GetX(), velocity.GetY(), velocity.GetZ()},
+                          found->second.character->IsSupported()};
+}
+
+bool PhysicsWorld::set_character_state(World::Entity entity, const CharacterState& state)
+{
+    const auto finite = [](const game::Vec3& value)
+    { return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z); };
+    if (impl_ == nullptr || !finite(state.position) || !finite(state.velocity))
+    {
+        return false;
+    }
+    const auto found = impl_->characters.find(entity_key(entity));
+    if (found == impl_->characters.end() || found->second.character == nullptr)
+    {
+        return false;
+    }
+    found->second.character->SetPosition(to_jolt(state.position));
+    found->second.character->SetLinearVelocity(
+        JPH::Vec3(state.velocity.x, state.velocity.y, state.velocity.z));
+    found->second.grounded_override = state.grounded;
+    return true;
 }
 } // namespace db::sim

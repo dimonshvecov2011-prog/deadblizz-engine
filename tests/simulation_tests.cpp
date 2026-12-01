@@ -137,6 +137,94 @@ TEST_CASE("CharacterVirtual stops at a static scene crate")
     REQUIRE(simulation.physics().character_count() == 1);
 }
 
+TEST_CASE("network players receive independent validated tick inputs")
+{
+    db::sim::Simulation simulation;
+    const auto first = simulation.add_network_player(11, {}, "First");
+    const auto second = simulation.add_network_player(22, {12.0F, 0.9F, 12.0F}, "Second");
+    REQUIRE(first == simulation.player_entity());
+    REQUIRE(second != entt::null);
+    REQUIRE(second != first);
+
+    db::game::InputCommand first_command{};
+    first_command.move_x = 1.0F;
+    db::game::InputCommand second_command{};
+    second_command.tick = 0;
+    second_command.move_z = -1.0F;
+    const std::array inputs{db::sim::EntityInput{first, first_command},
+                            db::sim::EntityInput{second, second_command}};
+    REQUIRE(simulation.tick(inputs));
+    REQUIRE(simulation.physics().character_velocity(first).x > 0.0F);
+    REQUIRE(simulation.physics().character_velocity(second).z < 0.0F);
+
+    const auto hash = simulation.state_hash();
+    auto duplicate_inputs = inputs;
+    duplicate_inputs[0].command.tick = 1;
+    duplicate_inputs[1].command.tick = 1;
+    duplicate_inputs[1].entity = first;
+    REQUIRE_FALSE(simulation.tick(duplicate_inputs));
+    REQUIRE(simulation.tick_count() == 1);
+    REQUIRE(simulation.state_hash() == hash);
+}
+
+TEST_CASE("network player IDs create and remove entities without stale physics state")
+{
+    db::sim::Simulation simulation;
+    REQUIRE(simulation.add_network_player(0, {}, "Invalid") == entt::null);
+    const auto primary = simulation.player_entity();
+    REQUIRE(simulation.add_network_player(31, {}, "Primary") == primary);
+    REQUIRE(simulation.add_network_player(31, {}, "Duplicate") == entt::null);
+    REQUIRE(simulation.network_player(31) == primary);
+
+    const auto secondary = simulation.add_network_player(32, {20.0F, 0.9F, 20.0F}, "Secondary");
+    REQUIRE(secondary != entt::null);
+    REQUIRE(simulation.world().get<db::game::NetworkEntityId>(secondary).value == 32);
+    REQUIRE(simulation.world().get<db::game::MeshRef>(secondary).mesh_index == 2);
+    simulation.tick();
+    REQUIRE(simulation.physics().character_count() == 2);
+
+    REQUIRE(simulation.remove_network_player(31));
+    REQUIRE(simulation.player_entity() == entt::null);
+    REQUIRE(simulation.network_player(31) == entt::null);
+    REQUIRE_FALSE(simulation.remove_network_player(31));
+    simulation.tick();
+    REQUIRE(simulation.physics().character_count() == 1);
+
+    REQUIRE(simulation.remove_network_player(32));
+    simulation.tick();
+    REQUIRE(simulation.physics().character_count() == 0);
+    const auto replacement = simulation.add_network_player(31, {1.0F, 1.0F, 1.0F}, "Replacement");
+    REQUIRE(replacement != entt::null);
+    REQUIRE(simulation.network_player(31) == replacement);
+}
+
+TEST_CASE("CharacterVirtual state can be read and restored")
+{
+    db::sim::Simulation simulation;
+    const auto player = simulation.player_entity();
+    REQUIRE_FALSE(simulation.physics().character_state(player).has_value());
+    simulation.tick();
+    REQUIRE(simulation.physics().character_state(player).has_value());
+
+    const db::sim::PhysicsWorld::CharacterState restored{
+        {2.0F, 3.0F, -4.0F}, {0.5F, 0.0F, 0.25F}, true};
+    REQUIRE(simulation.physics().set_character_state(player, restored));
+    const auto state = simulation.physics().character_state(player);
+    REQUIRE(state.has_value());
+    REQUIRE(state->position == restored.position);
+    REQUIRE(state->velocity == restored.velocity);
+
+    auto invalid = restored;
+    invalid.position.x = std::numeric_limits<float>::infinity();
+    REQUIRE_FALSE(simulation.physics().set_character_state(player, invalid));
+
+    db::game::InputCommand jump{};
+    jump.tick = simulation.tick_count();
+    jump.buttons = static_cast<std::uint8_t>(db::game::InputButton::Jump);
+    REQUIRE(simulation.tick(jump));
+    REQUIRE(simulation.physics().character_velocity(player).y > 0.0F);
+}
+
 TEST_CASE("Jolt refreshes a static body after its ECS transform changes")
 {
     db::sim::World world;
