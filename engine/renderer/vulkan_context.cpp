@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <vector>
 
 namespace db::renderer
@@ -58,6 +60,24 @@ bool has_instance_layer(const char* name)
                        [name](const auto& layer)
                        { return std::strcmp(layer.layerName, name) == 0; });
 }
+
+bool has_layer_extension(const char* layer, const char* name)
+{
+    std::uint32_t count = 0;
+    if (vkEnumerateInstanceExtensionProperties(layer, &count, nullptr) != VK_SUCCESS)
+    {
+        return false;
+    }
+    std::vector<VkExtensionProperties> extensions(count);
+    if (vkEnumerateInstanceExtensionProperties(layer, &count, extensions.data()) != VK_SUCCESS)
+    {
+        return false;
+    }
+    return std::any_of(extensions.begin(),
+                       extensions.end(),
+                       [name](const auto& extension)
+                       { return std::strcmp(extension.extensionName, name) == 0; });
+}
 #endif
 
 bool check_vk(VkResult result, const char* operation)
@@ -77,8 +97,12 @@ VulkanContext::~VulkanContext()
     shutdown();
 }
 
-bool VulkanContext::initialize(SDL_Window* window)
+bool VulkanContext::initialize(SDL_Window* window, bool request_validation)
 {
+    validation_requested_ = request_validation;
+    const char* sync_validation = std::getenv("VK_LAYER_VALIDATE_SYNC");
+    synchronization_validation_enabled_ =
+        sync_validation != nullptr && std::string_view(sync_validation) == "1";
     if (window == nullptr)
     {
         SPDLOG_ERROR("Cannot initialize Vulkan without an SDL window");
@@ -125,14 +149,10 @@ bool VulkanContext::initialize(SDL_Window* window)
                 VK_VERSION_MAJOR(api_version_),
                 VK_VERSION_MINOR(api_version_),
                 VK_VERSION_PATCH(api_version_));
-    if (validation_enabled_)
-    {
-        SPDLOG_INFO("Vulkan validation layer enabled");
-    }
-    else
-    {
-        SPDLOG_WARN("Vulkan validation layer is unavailable; continuing without validation");
-    }
+    SPDLOG_INFO("Vulkan validation layers: {}; synchronization validation: {}",
+                validation_enabled_ ? "enabled" : "disabled",
+                synchronization_validation_enabled_ && validation_enabled_ ? "enabled"
+                                                                           : "disabled");
     return true;
 }
 
@@ -152,7 +172,7 @@ bool VulkanContext::create_instance(SDL_Window* window)
 
 #ifndef NDEBUG
     constexpr const char* validation_layer = "VK_LAYER_KHRONOS_validation";
-    validation_enabled_ = has_instance_layer(validation_layer);
+    validation_enabled_ = validation_requested_ && has_instance_layer(validation_layer);
     if (validation_enabled_)
     {
         layers.push_back(validation_layer);
@@ -167,8 +187,20 @@ bool VulkanContext::create_instance(SDL_Window* window)
     {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
+    if (synchronization_validation_enabled_ &&
+        (!validation_enabled_ ||
+         !has_layer_extension(validation_layer, VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)))
+    {
+        SPDLOG_WARN("Synchronization validation was requested but is unavailable");
+        synchronization_validation_enabled_ = false;
+    }
+    if (synchronization_validation_enabled_)
+    {
+        extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+    }
 #else
     validation_enabled_ = false;
+    synchronization_validation_enabled_ = false;
     debug_utils_enabled_ = false;
 #endif
 
@@ -196,6 +228,13 @@ bool VulkanContext::create_instance(SDL_Window* window)
                              VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                              VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
     debug_info.pfnUserCallback = debug_callback;
+    VkValidationFeatureEnableEXT sync_feature =
+        VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+    VkValidationFeaturesEXT validation_features{};
+    validation_features.sType = VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT;
+    validation_features.enabledValidationFeatureCount = 1;
+    validation_features.pEnabledValidationFeatures = &sync_feature;
+    validation_features.pNext = debug_utils_enabled_ ? &debug_info : nullptr;
 #endif
 
     VkInstanceCreateInfo create_info{};
@@ -207,7 +246,11 @@ bool VulkanContext::create_instance(SDL_Window* window)
     create_info.enabledLayerCount = static_cast<std::uint32_t>(layers.size());
     create_info.ppEnabledLayerNames = layers.data();
 #ifndef NDEBUG
-    if (debug_utils_enabled_)
+    if (synchronization_validation_enabled_)
+    {
+        create_info.pNext = &validation_features;
+    }
+    else if (debug_utils_enabled_)
     {
         create_info.pNext = &debug_info;
     }

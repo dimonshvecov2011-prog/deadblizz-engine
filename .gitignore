@@ -20,5 +20,6 @@ compile_commands.json
 # Runtime logs and crash dumps
 *.log
 *.dmp
+/perf-logs/
 
 /vcpkg/

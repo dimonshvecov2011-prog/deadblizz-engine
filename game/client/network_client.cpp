@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -155,12 +156,28 @@ void NetworkClient::pump(std::uint64_t now_ms)
         return;
     }
 
+    const auto poll_started = std::chrono::steady_clock::now();
     const auto events = transport_->poll();
+    ++polls_in_window_;
+    if (last_poll_rate_ms_ == 0)
+    {
+        last_poll_rate_ms_ = now_ms;
+    }
+    else if (now_ms > last_poll_rate_ms_ && now_ms - last_poll_rate_ms_ >= 1000)
+    {
+        stats_.polls_per_second = static_cast<double>(polls_in_window_) * 1000.0 /
+                                  static_cast<double>(now_ms - last_poll_rate_ms_);
+        polls_in_window_ = 0;
+        last_poll_rate_ms_ = now_ms;
+    }
     for (const auto& event : events)
     {
         handle_event(event, now_ms);
     }
 
+    stats_.poll_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - poll_started)
+            .count();
     if (!connected_ && error_.empty())
     {
         if (!connect_clock_started_)
@@ -198,7 +215,12 @@ bool NetworkClient::fixed_tick(const InputCommand& command)
     network_command.tick = next_network_tick_++;
     InputCommand local_command = command;
     local_command.tick = simulation_.tick_count();
-    if (!simulation_.tick(local_command))
+    const auto prediction_started = std::chrono::steady_clock::now();
+    const bool ticked = simulation_.tick(local_command);
+    stats_.prediction_ms = std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - prediction_started)
+                               .count();
+    if (!ticked)
     {
         fail("Simulation rejected a local prediction tick", false);
         return false;
@@ -229,6 +251,49 @@ bool NetworkClient::fixed_tick(const InputCommand& command)
         command_history_[index].has_sent = true;
     }
     return true;
+}
+
+void NetworkClient::resynchronize_prediction()
+{
+    if (!ready_ || !authoritative_local_position_.has_value() ||
+        !simulation_.world().valid(local_player_))
+    {
+        return;
+    }
+    auto& world = simulation_.world();
+    const auto current = simulation_.physics().character_state(local_player_);
+    if (!current.has_value())
+    {
+        return;
+    }
+    const db::sim::PhysicsWorld::CharacterState authoritative{
+        *authoritative_local_position_, current->velocity, current->grounded};
+    if (!simulation_.physics().set_character_state(local_player_, authoritative))
+    {
+        return;
+    }
+    world.get<Transform>(local_player_).position = authoritative.position;
+    world.get<db::game::PreviousTransform>(local_player_).value =
+        world.get<Transform>(local_player_);
+    for (const auto& sent : command_history_)
+    {
+        if (sent.command.tick > last_acknowledged_tick_)
+        {
+            const db::sim::EntityInput input{local_player_, sent.command};
+            simulation_.physics().step(world,
+                                       std::span<const db::sim::EntityInput>(&input, 1),
+                                       static_cast<float>(db::sim::FIXED_DELTA_TIME));
+        }
+    }
+    const auto replayed = simulation_.physics().character_state(local_player_);
+    if (replayed.has_value())
+    {
+        world.get<Transform>(local_player_).position = replayed->position;
+        world.get<db::game::PreviousTransform>(local_player_).value =
+            world.get<Transform>(local_player_);
+    }
+    render_correction_ = {};
+    correction_active_ = false;
 }
 
 void NetworkClient::update_remote_render(std::uint64_t now_ms)
@@ -692,7 +757,11 @@ void NetworkClient::handle_snapshot(const Snapshot& snapshot, std::uint64_t now_
         }
         if (entity.network_id == local_network_id_)
         {
+            const auto reconcile_started = std::chrono::steady_clock::now();
             reconcile_local(entity, snapshot.acknowledged_input_tick, now_ms);
+            stats_.reconcile_ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - reconcile_started)
+                                      .count();
         }
         else if (entity.network_id != 0)
         {

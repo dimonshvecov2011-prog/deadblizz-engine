@@ -60,7 +60,9 @@ Swapchain::~Swapchain()
     destroy();
 }
 
-bool Swapchain::recreate(VulkanContext& context, SDL_Window* window)
+bool Swapchain::recreate(VulkanContext& context,
+                         SDL_Window* window,
+                         PresentModeChoice requested_mode)
 {
     destroy();
     device_ = context.device();
@@ -209,7 +211,14 @@ bool Swapchain::recreate(VulkanContext& context, SDL_Window* window)
                                          ? *supported
                                          : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     }
-    create_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    const PresentModeSelection selection = select_present_mode(requested_mode, present_modes);
+    if (!selection.requested_mode_supported)
+    {
+        SPDLOG_WARN("Requested present mode {} is unsupported; falling back to FIFO",
+                    present_mode_name(requested_mode));
+    }
+    create_info.presentMode = selection.mode;
+    present_mode_ = present_mode_choice(selection.mode);
     create_info.clipped = VK_TRUE;
 
     if (!check_vk(vkCreateSwapchainKHR(context.device(), &create_info, nullptr, &handle_),
@@ -263,11 +272,11 @@ bool Swapchain::recreate(VulkanContext& context, SDL_Window* window)
         image_views_.push_back(view);
     }
 
-    SPDLOG_INFO("Swapchain: {}x{}, format {}, present mode {} (FIFO/vsync)",
+    SPDLOG_INFO("Swapchain: {}x{}, format {}, present mode {}",
                 extent_.width,
                 extent_.height,
                 format_name(image_format_),
-                present_mode_name(VK_PRESENT_MODE_FIFO_KHR));
+                present_mode_name(selection.mode));
     return true;
 }
 
@@ -291,6 +300,7 @@ void Swapchain::destroy() noexcept
     images_.clear();
     handle_ = VK_NULL_HANDLE;
     image_format_ = VK_FORMAT_UNDEFINED;
+    present_mode_ = PresentModeChoice::Fifo;
     extent_ = {};
 }
 
@@ -307,6 +317,11 @@ VkFormat Swapchain::image_format() const noexcept
 VkExtent2D Swapchain::extent() const noexcept
 {
     return extent_;
+}
+
+PresentModeChoice Swapchain::present_mode() const noexcept
+{
+    return present_mode_;
 }
 
 std::size_t Swapchain::image_count() const noexcept

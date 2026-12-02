@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <thread>
@@ -138,7 +139,8 @@ float aim_yaw_from_cursor(const platform::Input& input,
 }
 } // namespace
 
-bool Application::init(std::optional<NetworkConnectionOptions> network)
+bool Application::init(std::optional<NetworkConnectionOptions> network,
+                       ClientRuntimeOptions options)
 {
     if (initialized_)
     {
@@ -149,7 +151,9 @@ bool Application::init(std::optional<NetworkConnectionOptions> network)
     {
         return false;
     }
-    if (!renderer_.initialize(window_.native_handle()))
+    options_ = options;
+    frame_settings_.requested_present_mode = options_.present_mode;
+    if (!renderer_.initialize(window_.native_handle(), options_.present_mode, options_.validation))
     {
         renderer_.shutdown();
         window_.destroy();
@@ -240,11 +244,15 @@ void Application::run()
     }
 
     constexpr double fixed_delta_time = sim::FIXED_DELTA_TIME;
-    constexpr double max_frame_delta = 0.25;
     using Clock = std::chrono::steady_clock;
     unsigned int frame_count = 0;
     double fps_elapsed = 0.0;
     double fps = 0.0;
+    double frame_sum_ms = 0.0;
+    double frame_min_ms = std::numeric_limits<double>::max();
+    double frame_max_ms = 0.0;
+    std::uint64_t dropped_this_second = 0;
+    auto next_unfocused_render = Clock::now();
     platform::Event event;
     const auto handle_event = [this](const platform::Event& incoming)
     {
@@ -256,20 +264,26 @@ void Application::run()
         {
             running_ = false;
         }
+        if (incoming.native.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+        {
+            focused_ = false;
+        }
+        else if (incoming.native.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+        {
+            focused_ = true;
+        }
+        else if (incoming.native.type == SDL_EVENT_WINDOW_OCCLUDED)
+        {
+            occluded_ = true;
+        }
+        else if (incoming.native.type == SDL_EVENT_WINDOW_EXPOSED)
+        {
+            occluded_ = false;
+        }
     };
 
     while (running_ && window_.is_open())
     {
-        if (renderer_.is_suspended())
-        {
-            SDL_Event waited_event{};
-            if (SDL_WaitEventTimeout(&waited_event, 100))
-            {
-                const platform::Event incoming{waited_event};
-                handle_event(incoming);
-            }
-        }
-
         while (window_.poll_event(event))
         {
             handle_event(event);
@@ -280,39 +294,74 @@ void Application::run()
             break;
         }
 
-        if (network_client_ != nullptr)
+        pump_network();
+        const double frame_delta = timer_.tick();
+        const auto tick_batch =
+            sim::consume_fixed_tick_budget(frame_delta, fixed_delta_time, accumulator_, 5);
+        const auto update_started = Clock::now();
+        for (std::uint32_t tick = 0; tick < tick_batch.ticks; ++tick)
         {
-            const auto now_ms =
-                static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                               Clock::now().time_since_epoch())
-                                               .count());
-            network_client_->pump(now_ms);
-            if (!network_client_->error().empty() && !logged_network_error_)
+            pump_network();
+            update();
+        }
+        dropped_ticks_ += tick_batch.dropped_ticks;
+        dropped_this_second += tick_batch.dropped_ticks;
+        if (tick_batch.dropped_ticks > 0)
+        {
+            SPDLOG_WARN("Dropped {} fixed ticks after frame backlog; total {}",
+                        tick_batch.dropped_ticks,
+                        dropped_ticks_);
+            if (network_client_ != nullptr)
             {
-                SPDLOG_ERROR("Network session ended: {}", network_client_->error());
-                logged_network_error_ = true;
+                network_client_->resynchronize_prediction();
             }
         }
-
-        const double frame_delta = std::min(timer_.tick(), max_frame_delta);
-        accumulator_ += frame_delta;
-        while (accumulator_ >= fixed_delta_time)
-        {
-            update();
-            accumulator_ -= fixed_delta_time;
-        }
+        const double update_ms =
+            std::chrono::duration<double, std::milli>(Clock::now() - update_started).count();
+        last_update_time_ms_ = update_ms;
+        last_ticks_per_frame_ = tick_batch.ticks;
 
         ++frame_count;
         fps_elapsed += frame_delta;
+        const double frame_ms = frame_delta * 1000.0;
+        frame_sum_ms += frame_ms;
+        frame_min_ms = std::min(frame_min_ms, frame_ms);
+        frame_max_ms = std::max(frame_max_ms, frame_ms);
         if (fps_elapsed >= 1.0)
         {
             fps = static_cast<double>(frame_count) / fps_elapsed;
-            SPDLOG_INFO("FPS: {:.1f}", fps);
+            SPDLOG_INFO("Performance FPS {:.1f}, frame min/avg/max {:.2f}/{:.2f}/{:.2f} ms, "
+                        "update {:.2f} ms, ticks/frame {}, dropped {}, network polls/s {:.1f}",
+                        fps,
+                        frame_min_ms,
+                        frame_sum_ms / static_cast<double>(frame_count),
+                        frame_max_ms,
+                        update_ms,
+                        tick_batch.ticks,
+                        dropped_this_second,
+                        network_client_ != nullptr ? network_client_->stats().polls_per_second
+                                                   : 0.0);
             frame_count = 0;
             fps_elapsed = 0.0;
+            frame_sum_ms = 0.0;
+            frame_min_ms = std::numeric_limits<double>::max();
+            frame_max_ms = 0.0;
+            dropped_this_second = 0;
         }
 
-        render(accumulator_ / fixed_delta_time, frame_delta, fps);
+        const bool unfocused = !focused_ || occluded_;
+        const bool should_render =
+            !unfocused || options_.unfocused_fps == 0 || Clock::now() >= next_unfocused_render;
+        if (should_render)
+        {
+            render(tick_batch.interpolation_alpha, frame_delta, fps);
+            if (unfocused)
+            {
+                next_unfocused_render =
+                    Clock::now() + std::chrono::milliseconds(
+                                       std::max(1U, 1000U / std::max(1U, options_.unfocused_fps)));
+            }
+        }
     }
 }
 
@@ -333,6 +382,24 @@ void Application::shutdown() noexcept
     window_.destroy();
     shutdown_ = true;
     SPDLOG_INFO("Deadblizz Engine shutdown complete");
+}
+
+void Application::pump_network()
+{
+    if (network_client_ == nullptr)
+    {
+        return;
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto now_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch())
+            .count());
+    network_client_->pump(now_ms);
+    if (!network_client_->error().empty() && !logged_network_error_)
+    {
+        SPDLOG_ERROR("Network session ended: {}", network_client_->error());
+        logged_network_error_ = true;
+    }
 }
 
 const platform::Input& Application::input() const noexcept
@@ -465,6 +532,10 @@ void Application::render(double alpha, double frame_delta, double fps)
     frame_settings_.light.ambient_strength = light.ambient_strength;
     frame_settings_.fps = fps;
     frame_settings_.frame_time_ms = frame_delta * 1000.0;
+    frame_settings_.update_time_ms = last_update_time_ms_;
+    frame_settings_.ticks_per_frame = last_ticks_per_frame_;
+    frame_settings_.dropped_ticks = dropped_ticks_;
+    frame_settings_.active_present_mode = renderer_.present_mode();
     frame_settings_.network = {};
     if (network_client_ != nullptr)
     {
@@ -479,6 +550,10 @@ void Application::render(double alpha, double frame_delta, double fps)
         frame_settings_.network.client_tick = stats.client_tick;
         frame_settings_.network.prediction_corrections = stats.prediction_corrections;
         frame_settings_.network.interest_entity_count = stats.interest_count;
+        frame_settings_.network_polls_per_second = stats.polls_per_second;
+        frame_settings_.network.poll_ms = stats.poll_ms;
+        frame_settings_.network.prediction_ms = stats.prediction_ms;
+        frame_settings_.network.reconcile_ms = stats.reconcile_ms;
     }
     frame_settings_.use_render_instances = true;
     frame_settings_.render_instances.clear();
@@ -528,6 +603,7 @@ void Application::render(double alpha, double frame_delta, double fps)
     const float viewport_height = static_cast<float>(window_.height());
     frame_settings_.editor_ui_callback = [this, viewport_width, viewport_height]
     { editor_.build_ui(simulation_, frame_settings_, viewport_width, viewport_height); };
+    renderer_.set_present_mode(frame_settings_.requested_present_mode);
     if (renderer_.begin_frame(frame_settings_))
     {
         renderer_.end_frame();

@@ -391,4 +391,14 @@ std::uint32_t VulkanContext::api_version() const noexcept
 {
     return api_version_;
 }
+
+bool VulkanContext::validation_enabled() const noexcept
+{
+    return validation_enabled_;
+}
+
+bool VulkanContext::synchronization_validation_enabled() const noexcept
+{
+    return synchronization_validation_enabled_ && validation_enabled_;
+}
 } // namespace db::renderer

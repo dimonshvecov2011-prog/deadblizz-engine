@@ -19,7 +19,7 @@ class VulkanContext final
     VulkanContext(const VulkanContext&) = delete;
     VulkanContext& operator=(const VulkanContext&) = delete;
 
-    bool initialize(SDL_Window* window);
+    bool initialize(SDL_Window* window, bool request_validation = true);
     void shutdown() noexcept;
     void wait_idle() const noexcept;
 
@@ -36,6 +36,8 @@ class VulkanContext final
     [[nodiscard]] float max_sampler_anisotropy() const noexcept;
     [[nodiscard]] const std::string& device_name() const noexcept;
     [[nodiscard]] std::uint32_t api_version() const noexcept;
+    [[nodiscard]] bool validation_enabled() const noexcept;
+    [[nodiscard]] bool synchronization_validation_enabled() const noexcept;
 
   private:
     bool create_instance(SDL_Window* window);
@@ -66,6 +68,8 @@ class VulkanContext final
     bool sampler_anisotropy_supported_{false};
     bool sampler_anisotropy_enabled_{false};
     bool validation_enabled_{false};
+    bool validation_requested_{true};
+    bool synchronization_validation_enabled_{false};
     bool debug_utils_enabled_{false};
 };
 } // namespace db::renderer

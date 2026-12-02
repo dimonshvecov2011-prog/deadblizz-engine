@@ -8,6 +8,7 @@
 #include "renderer/camera_controller.hpp"
 #include "renderer/render_settings.hpp"
 #include "renderer/renderer.hpp"
+#include "sim/frame_pacing.hpp"
 #include "sim/simulation.hpp"
 
 #include <cstdint>
@@ -18,6 +19,13 @@
 
 namespace db
 {
+struct ClientRuntimeOptions
+{
+    renderer::PresentModeChoice present_mode{renderer::PresentModeChoice::Fifo};
+    std::uint32_t unfocused_fps{30};
+    bool validation{true};
+};
+
 struct NetworkConnectionOptions
 {
     std::string host;
@@ -30,7 +38,8 @@ struct NetworkConnectionOptions
 class Application
 {
   public:
-    bool init(std::optional<NetworkConnectionOptions> network = std::nullopt);
+    bool init(std::optional<NetworkConnectionOptions> network = std::nullopt,
+              ClientRuntimeOptions options = {});
     void run();
     void shutdown() noexcept;
 
@@ -39,6 +48,7 @@ class Application
   private:
     void update();
     void render(double alpha, double frame_delta, double fps);
+    void pump_network();
 
     platform::Window window_;
     renderer::Renderer renderer_;
@@ -51,6 +61,12 @@ class Application
     renderer::FrameSettings frame_settings_{};
     std::unordered_set<std::string> logged_asset_errors_;
     double accumulator_{0.0};
+    ClientRuntimeOptions options_{};
+    std::uint64_t dropped_ticks_{0};
+    std::uint32_t last_ticks_per_frame_{0};
+    double last_update_time_ms_{0.0};
+    bool focused_{true};
+    bool occluded_{false};
     bool running_{false};
     bool initialized_{false};
     bool shutdown_{false};

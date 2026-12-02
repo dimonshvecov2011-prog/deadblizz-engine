@@ -212,6 +212,14 @@ if(DEADBLIZZ_BUILD_CLIENT)
             deadblizz_assets
             imgui::imgui
     )
+    if(DEADBLIZZ_BUILD_TESTS)
+        add_executable(deadblizz_performance_tests tests/performance_tests.cpp)
+        target_link_libraries(deadblizz_performance_tests PRIVATE
+            deadblizz_renderer Catch2::Catch2WithMain)
+        target_include_directories(deadblizz_performance_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/engine")
+        add_test(NAME deadblizz_performance_tests COMMAND deadblizz_performance_tests)
+    endif()
 
     add_library(deadblizz_editor STATIC
         engine/editor/scene_editor.cpp

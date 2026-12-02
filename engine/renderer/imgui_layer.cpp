@@ -191,6 +191,25 @@ void ImGuiLayer::build_debug_ui(FrameSettings& settings,
     if (ImGui::Begin("Deadblizz - M5b editor"))
     {
         ImGui::Text("FPS: %.1f    Frame: %.2f ms", settings.fps, settings.frame_time_ms);
+        ImGui::Text("Frame update: %.3f ms    Ticks/frame: %u",
+                    settings.update_time_ms,
+                    settings.ticks_per_frame);
+        ImGui::Text("Fence/acquire/record/present: %.2f / %.2f / %.2f / %.2f ms",
+                    settings.fence_wait_ms,
+                    settings.acquire_ms,
+                    settings.command_record_ms,
+                    settings.present_ms);
+        ImGui::Text("Dropped ticks: %llu    Network polls/s: %.1f",
+                    static_cast<unsigned long long>(settings.dropped_ticks),
+                    settings.network_polls_per_second);
+        int present_mode = static_cast<int>(settings.requested_present_mode);
+        constexpr const char* present_modes[] = {"FIFO", "MAILBOX", "IMMEDIATE"};
+        if (ImGui::Combo("Present mode", &present_mode, present_modes, 3))
+        {
+            settings.requested_present_mode = static_cast<PresentModeChoice>(present_mode);
+        }
+        ImGui::Text("Active present mode: %s",
+                    present_mode_name(settings.active_present_mode).data());
         ImGui::SliderInt("Artificial FPS limit", &settings.artificial_fps_limit, 0, 240);
         ImGui::SameLine();
         ImGui::TextDisabled("0 = unlimited");
@@ -231,6 +250,10 @@ void ImGuiLayer::build_debug_ui(FrameSettings& settings,
             ImGui::Text("Ping: %.1f ms    Snapshot loss: %.1f%%",
                         settings.network.ping_ms,
                         settings.network.snapshot_loss_percent);
+            ImGui::Text("Poll/prediction/reconcile: %.3f / %.3f / %.3f ms",
+                        settings.network.poll_ms,
+                        settings.network.prediction_ms,
+                        settings.network.reconcile_ms);
             ImGui::Text("Bandwidth in/out: %.0f / %.0f B/s",
                         settings.network.bytes_per_second_in,
                         settings.network.bytes_per_second_out);

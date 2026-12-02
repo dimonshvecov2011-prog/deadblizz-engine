@@ -1,5 +1,7 @@
 #pragma once
 
+#include "present_mode.hpp"
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -57,6 +59,9 @@ struct NetworkDisplay
     std::uint64_t client_tick{0};
     std::uint64_t prediction_corrections{0};
     std::size_t interest_entity_count{0};
+    double poll_ms{0.0};
+    double prediction_ms{0.0};
+    double reconcile_ms{0.0};
 };
 
 struct FrameSettings
@@ -66,6 +71,16 @@ struct FrameSettings
     ShadowSettings shadows{};
     double fps{0.0};
     double frame_time_ms{0.0};
+    double update_time_ms{0.0};
+    double fence_wait_ms{0.0};
+    double acquire_ms{0.0};
+    double command_record_ms{0.0};
+    double present_ms{0.0};
+    std::uint32_t ticks_per_frame{0};
+    std::uint64_t dropped_ticks{0};
+    double network_polls_per_second{0.0};
+    PresentModeChoice requested_present_mode{PresentModeChoice::Fifo};
+    PresentModeChoice active_present_mode{PresentModeChoice::Fifo};
     int artificial_fps_limit{0};
     NetworkDisplay network{};
     bool use_render_instances{false};
