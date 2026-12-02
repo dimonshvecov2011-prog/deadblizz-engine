@@ -1,9 +1,11 @@
 #include "application.hpp"
+#include "core/build_info.hpp"
 #include "core/logger.hpp"
 
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
+#include <iostream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -59,15 +61,34 @@ bool parse_endpoint(std::string_view endpoint, std::string& host, std::uint16_t&
 void print_usage(const char* executable)
 {
     SPDLOG_INFO("Usage: {} [--connect <host:port> --name <player>] "
-                "[--sim-latency-ms <n>] [--sim-loss-percent <n>]",
+                "[--sim-latency-ms <n>] [--sim-loss-percent <n>] "
+                "[--present-mode fifo|mailbox|immediate] [--no-validation] [--unfocused-fps <n>]",
                 executable);
+}
+
+void print_help(const char* executable)
+{
+    std::cout
+        << "Deadblizz Engine " << db::core::BUILD_VERSION << '\n'
+        << "Usage: " << executable << " [options]\n"
+        << "Options:\n"
+        << "  --connect <host:port>          Connect to a server (IPv6: [host]:port)\n"
+        << "  --name <player>                Set the network player name (requires --connect)\n"
+        << "  --sim-latency-ms <n>           Simulated network latency in milliseconds\n"
+        << "  --sim-loss-percent <0..100>    Simulated packet loss percentage\n"
+        << "  --present-mode <mode>          fifo, mailbox, or immediate (default: fifo)\n"
+        << "  --no-validation                Disable Vulkan validation layers\n"
+        << "  --unfocused-fps <n>            Unfocused render cap, 0 disables it (default: 30)\n"
+        << "  --help, -h                     Show this help and exit\n";
 }
 } // namespace
 
 int main(int argc, char** argv)
 {
     db::core::initialize_logger();
+    SPDLOG_INFO("Deadblizz Engine version {}", db::core::BUILD_VERSION);
     std::optional<db::NetworkConnectionOptions> network;
+    db::ClientRuntimeOptions runtime;
     std::string endpoint;
     std::string player_name = "Player";
     std::uint32_t simulated_latency_ms = 0;
@@ -79,11 +100,17 @@ int main(int argc, char** argv)
         const std::string argument(argv[index]);
         if (argument == "--help" || argument == "-h")
         {
-            print_usage(argv[0]);
+            print_help(argv[0]);
             return EXIT_SUCCESS;
         }
+        if (argument == "--no-validation")
+        {
+            runtime.validation = false;
+            continue;
+        }
         if (argument == "--connect" || argument == "--name" || argument == "--sim-latency-ms" ||
-            argument == "--sim-loss-percent")
+            argument == "--sim-loss-percent" || argument == "--present-mode" ||
+            argument == "--unfocused-fps")
         {
             if (index + 1 >= argc || argv[index + 1][0] == '\0')
             {
@@ -106,6 +133,20 @@ int main(int argc, char** argv)
                 player_name = value;
                 name_provided = true;
             }
+            else if (argument == "--present-mode")
+            {
+                if (value == "fifo")
+                    runtime.present_mode = db::renderer::PresentModeChoice::Fifo;
+                else if (value == "mailbox")
+                    runtime.present_mode = db::renderer::PresentModeChoice::Mailbox;
+                else if (value == "immediate")
+                    runtime.present_mode = db::renderer::PresentModeChoice::Immediate;
+                else
+                {
+                    SPDLOG_ERROR("--present-mode must be fifo, mailbox, or immediate");
+                    return EXIT_FAILURE;
+                }
+            }
             else
             {
                 std::uint32_t numeric_value = 0;
@@ -114,7 +155,16 @@ int main(int argc, char** argv)
                     SPDLOG_ERROR("{} requires an unsigned integer", argument);
                     return EXIT_FAILURE;
                 }
-                if (argument == "--sim-latency-ms")
+                if (argument == "--unfocused-fps")
+                {
+                    if (numeric_value > 1000)
+                    {
+                        SPDLOG_ERROR("--unfocused-fps must be in [0, 1000]");
+                        return EXIT_FAILURE;
+                    }
+                    runtime.unfocused_fps = numeric_value;
+                }
+                else if (argument == "--sim-latency-ms")
                 {
                     if (numeric_value > 10000)
                     {
@@ -168,7 +218,7 @@ int main(int argc, char** argv)
     }
 
     db::Application application;
-    if (!application.init(std::move(network)))
+    if (!application.init(std::move(network), runtime))
     {
         return EXIT_FAILURE;
     }

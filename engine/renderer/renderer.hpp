@@ -1,12 +1,10 @@
 #pragma once
-
 #include "render_settings.hpp"
 #include "scene_renderer.hpp"
 #include <SDL3/SDL.h>
 #include <cstdint>
 #include <optional>
 #include <string_view>
-
 namespace db::renderer
 {
 class Renderer final
@@ -16,10 +14,19 @@ class Renderer final
     ~Renderer() = default;
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
-
-    bool initialize(SDL_Window* window)
+    bool initialize(SDL_Window* window,
+                    PresentModeChoice mode = PresentModeChoice::Fifo,
+                    bool request_validation = true)
     {
-        return implementation_.initialize(window);
+        return implementation_.initialize(window, mode, request_validation);
+    }
+    void set_present_mode(PresentModeChoice mode) noexcept
+    {
+        implementation_.set_present_mode(mode);
+    }
+    [[nodiscard]] PresentModeChoice present_mode() const noexcept
+    {
+        return implementation_.present_mode();
     }
     void shutdown() noexcept
     {

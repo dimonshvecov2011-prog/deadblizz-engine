@@ -11,6 +11,7 @@
 
 #include <SDL3/SDL.h>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -34,7 +35,11 @@ class SceneRenderer final
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
 
-    bool initialize(SDL_Window* window);
+    bool initialize(SDL_Window* window,
+                    PresentModeChoice present_mode = PresentModeChoice::Fifo,
+                    bool request_validation = true);
+    void set_present_mode(PresentModeChoice mode) noexcept;
+    [[nodiscard]] PresentModeChoice present_mode() const noexcept;
     void shutdown() noexcept;
     void process_event(const SDL_Event& event) noexcept;
     bool begin_frame(FrameSettings& settings);
@@ -128,5 +133,13 @@ class SceneRenderer final
     bool frame_recording_{false};
     bool recreate_after_present_{false};
     bool failed_{false};
+    PresentModeChoice requested_present_mode_{PresentModeChoice::Fifo};
+    PresentModeChoice applied_present_mode_request_{PresentModeChoice::Fifo};
+    bool request_validation_{true};
+    FrameSettings* current_settings_{nullptr};
+    double last_fence_wait_ms_{0.0};
+    double last_acquire_ms_{0.0};
+    double last_command_record_ms_{0.0};
+    double last_present_ms_{0.0};
 };
 } // namespace db::renderer

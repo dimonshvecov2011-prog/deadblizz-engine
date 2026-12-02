@@ -1,0 +1,8 @@
+#pragma once
+
+#include <string_view>
+
+namespace db::core
+{
+inline constexpr std::string_view BUILD_VERSION = "@DEADBLIZZ_BUILD_VERSION@";
+} // namespace db::core

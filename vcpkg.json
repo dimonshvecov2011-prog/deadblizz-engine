@@ -1,17 +1,22 @@
 {
   "name": "deadblizz-engine",
-  "version-string": "0.1.0",
+  "version-string": "0.6.2",
   "builtin-baseline": "ba33ef1a2fb3c6519e819cd767bb8fd1677f1323",
   "description": "A small cross-platform C++20 game engine skeleton",
   "dependencies": [
     "spdlog",
     "entt",
-    "catch2",
     "joltphysics",
     "nlohmann-json",
     "enet"
   ],
   "features": {
+    "tests": {
+      "description": "Catch2-based project tests",
+      "dependencies": [
+        "catch2"
+      ]
+    },
     "assets": {
       "description": "CPU-only glTF 2.0 and image loading",
       "dependencies": [

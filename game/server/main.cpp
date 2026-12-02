@@ -1,3 +1,4 @@
+#include "core/build_info.hpp"
 #include "core/logger.hpp"
 #include "net/lossy_transport.hpp"
 #include "net/transport.hpp"
@@ -149,6 +150,7 @@ int run_network_server(db::sim::Simulation& simulation,
 int main(int argc, char** argv)
 {
     db::core::initialize_logger();
+    SPDLOG_INFO("Deadblizz Engine version {}", db::core::BUILD_VERSION);
     std::filesystem::path scene_path;
     bool validate_only = false;
     std::optional<std::uint16_t> listen_port;

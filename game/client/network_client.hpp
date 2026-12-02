@@ -26,6 +26,10 @@ struct NetworkStats
     std::uint64_t client_tick{0};
     std::uint64_t prediction_corrections{0};
     std::size_t interest_count{0};
+    double polls_per_second{0.0};
+    double poll_ms{0.0};
+    double prediction_ms{0.0};
+    double reconcile_ms{0.0};
 };
 
 class NetworkClient final
@@ -45,6 +49,7 @@ class NetworkClient final
     [[nodiscard]] bool connect(const std::string& host, std::uint16_t port);
     void pump(std::uint64_t now_ms);
     [[nodiscard]] bool fixed_tick(const db::game::InputCommand& command);
+    void resynchronize_prediction();
     void update_remote_render(std::uint64_t now_ms);
     void shutdown();
 
@@ -113,6 +118,8 @@ class NetworkClient final
     std::uint64_t last_snapshot_tick_{0};
     std::uint64_t last_acknowledged_tick_{0};
     std::uint64_t last_rate_update_ms_{0};
+    std::uint64_t last_poll_rate_ms_{0};
+    std::uint64_t polls_in_window_{0};
     std::uint64_t current_time_ms_{0};
     std::uint64_t welcome_server_tick_{0};
     std::uint64_t scene_hash_{0};

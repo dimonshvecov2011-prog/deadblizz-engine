@@ -3,6 +3,7 @@
 #include "core/logger.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 
 namespace db::renderer
@@ -25,7 +26,9 @@ SceneRenderer::~SceneRenderer()
     shutdown();
 }
 
-bool SceneRenderer::initialize(SDL_Window* window)
+bool SceneRenderer::initialize(SDL_Window* window,
+                               PresentModeChoice present_mode,
+                               bool request_validation)
 {
     if (initialized_)
     {
@@ -37,8 +40,11 @@ bool SceneRenderer::initialize(SDL_Window* window)
         return false;
     }
     window_ = window;
-    if (!context_.initialize(window_) || !frame_context_.initialize(context_) ||
-        !upload_context_.initialize(context_) || !recreate_swapchain())
+    requested_present_mode_ = present_mode;
+    request_validation_ = request_validation;
+    if (!context_.initialize(window_, request_validation_) ||
+        !frame_context_.initialize(context_) || !upload_context_.initialize(context_) ||
+        !recreate_swapchain())
     {
         shutdown();
         return false;
@@ -77,11 +83,12 @@ bool SceneRenderer::recreate_swapchain()
     context_.wait_idle();
     const VkFormat old_format = swapchain_.image_format();
     const std::size_t old_image_count = swapchain_.image_count();
-    if (!swapchain_.recreate(context_, window_))
+    if (!swapchain_.recreate(context_, window_, requested_present_mode_))
     {
         suspended_ = true;
         return false;
     }
+    applied_present_mode_request_ = requested_present_mode_;
     if (frame_context_.frame_count() != 0 &&
         !frame_context_.reset_swapchain_images(swapchain_.image_count()))
     {
@@ -158,6 +165,7 @@ bool SceneRenderer::begin_frame(FrameSettings& settings)
     }
     const VkExtent2D current = swapchain_.extent();
     if (suspended_ || swapchain_.handle() == VK_NULL_HANDLE ||
+        applied_present_mode_request_ != requested_present_mode_ ||
         current.width != static_cast<std::uint32_t>(width) ||
         current.height != static_cast<std::uint32_t>(height))
     {
@@ -174,13 +182,24 @@ bool SceneRenderer::begin_frame(FrameSettings& settings)
     {
         return false;
     }
+    using Clock = std::chrono::steady_clock;
+    settings.fence_wait_ms = last_fence_wait_ms_;
+    settings.acquire_ms = last_acquire_ms_;
+    settings.command_record_ms = last_command_record_ms_;
+    settings.present_ms = last_present_ms_;
+    const auto fence_started = Clock::now();
     if (!frame_context_.wait_current_frame())
     {
         enter_failure_state("waiting for the current frame fence");
         return false;
     }
+    last_fence_wait_ms_ =
+        std::chrono::duration<double, std::milli>(Clock::now() - fence_started).count();
+    const auto acquire_started = Clock::now();
     const VkResult result =
         frame_context_.acquire_next_image(swapchain_.handle(), acquired_image_index_);
+    last_acquire_ms_ =
+        std::chrono::duration<double, std::milli>(Clock::now() - acquire_started).count();
     if (result == VK_ERROR_OUT_OF_DATE_KHR)
     {
         static_cast<void>(recreate_swapchain());
@@ -204,11 +223,15 @@ bool SceneRenderer::begin_frame(FrameSettings& settings)
                                 context_.device_name(),
                                 meshes_.size(),
                                 textures_.empty() ? 0U : textures_.size() - 1U);
+    const auto record_started = Clock::now();
     if (!update_uniform(settings) || !record_frame())
     {
         enter_failure_state("updating uniforms or recording an acquired frame");
         return false;
     }
+    last_command_record_ms_ =
+        std::chrono::duration<double, std::milli>(Clock::now() - record_started).count();
+    current_settings_ = &settings;
     frame_recording_ = true;
     return true;
 }
@@ -262,7 +285,16 @@ void SceneRenderer::end_frame()
     present.swapchainCount = 1;
     present.pSwapchains = &swapchain;
     present.pImageIndices = &acquired_image_index_;
+    const auto present_started = std::chrono::steady_clock::now();
     const VkResult result = vkQueuePresentKHR(context_.present_queue(), &present);
+    last_present_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                                 present_started)
+                           .count();
+    if (current_settings_ != nullptr)
+    {
+        current_settings_->present_ms = last_present_ms_;
+        current_settings_ = nullptr;
+    }
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR ||
         recreate_after_present_)
     {
@@ -337,6 +369,16 @@ void SceneRenderer::shutdown() noexcept
 bool SceneRenderer::is_suspended() const noexcept
 {
     return suspended_ || failed_;
+}
+
+void SceneRenderer::set_present_mode(PresentModeChoice mode) noexcept
+{
+    requested_present_mode_ = mode;
+}
+
+PresentModeChoice SceneRenderer::present_mode() const noexcept
+{
+    return swapchain_.present_mode();
 }
 
 } // namespace db::renderer

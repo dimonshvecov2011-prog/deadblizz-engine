@@ -25,6 +25,26 @@
         "CMAKE_BUILD_TYPE": "Release",
         "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-overlays"
       }
+    },
+    {
+      "name": "debug-lite",
+      "displayName": "Debug Lite",
+      "description": "Debug build with tests and auxiliary executables disabled",
+      "inherits": "debug",
+      "binaryDir": "${sourceDir}/build/debug-lite",
+      "cacheVariables": {
+        "DEADBLIZZ_BUILD_TESTS": "OFF"
+      }
+    },
+    {
+      "name": "release-lite",
+      "displayName": "Release Lite",
+      "description": "Release build with tests and auxiliary executables disabled",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/release-lite",
+      "cacheVariables": {
+        "DEADBLIZZ_BUILD_TESTS": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -37,6 +57,24 @@
       "name": "release",
       "configurePreset": "release",
       "configuration": "Release"
+    },
+    {
+      "name": "debug-lite",
+      "configurePreset": "debug-lite",
+      "configuration": "Debug",
+      "targets": [
+        "deadblizz",
+        "deadblizz_server"
+      ]
+    },
+    {
+      "name": "release-lite",
+      "configurePreset": "release-lite",
+      "configuration": "Release",
+      "targets": [
+        "deadblizz",
+        "deadblizz_server"
+      ]
     }
   ]
 }

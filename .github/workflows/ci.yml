@@ -89,7 +89,7 @@ jobs:
         run: cmake -S . -B build/server-only -DCMAKE_BUILD_TYPE=Release -DDEADBLIZZ_BUILD_CLIENT=OFF -DVCPKG_OVERLAY_PORTS=cmake/vcpkg-overlays
 
       - name: Build headless server
-        run: cmake --build build/server-only --target deadblizz_server deadblizz_sim_tests deadblizz_scene_tests deadblizz_network_tests deadblizz_net_bot --parallel
+        run: cmake --build build/server-only --target deadblizz_server deadblizz_environment_tests deadblizz_sim_tests deadblizz_scene_tests deadblizz_network_tests deadblizz_net_bot --parallel
 
       - name: Run headless simulation tests
         run: ctest --test-dir build/server-only --output-on-failure
