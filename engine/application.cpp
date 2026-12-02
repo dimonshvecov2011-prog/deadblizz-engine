@@ -266,21 +266,40 @@ void Application::run()
         }
         if (incoming.native.type == SDL_EVENT_WINDOW_FOCUS_LOST)
         {
+            if (focused_)
+            {
+                SPDLOG_INFO(
+                    "Window focus lost; rendering throttled while simulation/network continue");
+            }
             focused_ = false;
         }
         else if (incoming.native.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
         {
+            if (!focused_)
+            {
+                SPDLOG_INFO("Window focus gained; unfocused idle wait disabled");
+            }
             focused_ = true;
         }
         else if (incoming.native.type == SDL_EVENT_WINDOW_OCCLUDED)
         {
+            if (!occluded_)
+            {
+                SPDLOG_INFO(
+                    "Window occluded; rendering throttled while simulation/network continue");
+            }
             occluded_ = true;
         }
         else if (incoming.native.type == SDL_EVENT_WINDOW_EXPOSED)
         {
+            if (occluded_)
+            {
+                SPDLOG_INFO("Window exposed; unfocused idle wait disabled");
+            }
             occluded_ = false;
         }
     };
+    bool unfocused_wait_logged = false;
 
     while (running_ && window_.is_open())
     {
@@ -361,6 +380,51 @@ void Application::run()
                     Clock::now() + std::chrono::milliseconds(
                                        std::max(1U, 1000U / std::max(1U, options_.unfocused_fps)));
             }
+        }
+        if (unfocused && !should_render)
+        {
+            if (!unfocused_wait_logged)
+            {
+                SPDLOG_INFO("Unfocused idle wait active via SDL_WaitEventTimeout (maximum 2 ms)");
+                unfocused_wait_logged = true;
+            }
+
+            const auto wait_started = Clock::now();
+            std::chrono::duration<double> wait_budget{0.002};
+            const std::chrono::duration<double> until_tick{
+                std::max(0.0, fixed_delta_time - accumulator_)};
+            wait_budget = std::min(wait_budget, until_tick);
+            if (next_unfocused_render > wait_started)
+            {
+                wait_budget =
+                    std::min(wait_budget,
+                             std::chrono::duration<double>(next_unfocused_render - wait_started));
+            }
+            else
+            {
+                wait_budget = std::chrono::duration<double>::zero();
+            }
+
+            const int timeout_ms =
+                std::clamp(static_cast<int>(std::ceil(
+                               std::chrono::duration<double, std::milli>(wait_budget).count())),
+                           0,
+                           2);
+            if (timeout_ms > 0)
+            {
+                SDL_Event waited_event{};
+                if (SDL_WaitEventTimeout(&waited_event, timeout_ms))
+                {
+                    platform::Event incoming{};
+                    incoming.native = waited_event;
+                    window_.process_event(incoming);
+                    handle_event(incoming);
+                }
+            }
+        }
+        else
+        {
+            unfocused_wait_logged = false;
         }
     }
 }

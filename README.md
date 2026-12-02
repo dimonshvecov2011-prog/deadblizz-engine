@@ -10,6 +10,26 @@
 - Клиентский редактор использует Dear ImGui и ImGuizmo; эти зависимости входят только в feature `client`
 - Для компиляции GLSL — `glslc`; manifest устанавливает Windows-host tool через vcpkg `shaderc`, на Ubuntu используется системный пакет
 
+## Сколько места нужно
+
+Ориентир по уже собранным Linux-каталогам в текущем рабочем окружении: около **0,69 ГБ** занимает `vcpkg_installed` на один пресет/triplet, полный `build/debug` — около **1,4 ГБ**, `build/release` — около **0,75 ГБ**. Это измерения Linux; Windows/MSVC использует отдельный triplet, а Debug `.obj`/PDB могут заметно увеличить объём. Для первого полного набора Windows Debug и Release разумно иметь **не менее 6–10 ГБ свободного места** под сборочные деревья, пакеты и временные загрузки; реальный размер зависит от кэша и окружения.
+
+Освободить временные данные vcpkg и сборки можно после остановки всех сборочных процессов.
+
+Linux:
+
+```sh
+rm -rf "$VCPKG_ROOT/buildtrees" "$VCPKG_ROOT/downloads" build
+```
+
+Windows PowerShell:
+
+```powershell
+Remove-Item -Recurse -Force "$env:VCPKG_ROOT\buildtrees", "$env:VCPKG_ROOT\downloads", .\build -ErrorAction SilentlyContinue
+```
+
+Удаление `build/` также удаляет установленный для этих конфигураций `vcpkg_installed`; следующая сборка скачает/соберёт зависимости заново.
+
 ## Получение и настройка vcpkg
 
 Клонируйте vcpkg отдельно от репозитория и задайте переменную `VCPKG_ROOT`.
@@ -53,6 +73,17 @@ cmake --preset release
 cmake --build --preset release
 ctest --test-dir build/release --output-on-failure
 ```
+
+Для экономии места используйте lite-пресеты. Они отключают тесты (включая Catch2 и `net_bot`) и собирают только `deadblizz` и `deadblizz_server`:
+
+```sh
+cmake --preset debug-lite
+cmake --build --preset debug-lite --parallel
+cmake --preset release-lite
+cmake --build --preset release-lite --parallel
+```
+
+Чтобы убедиться, что запущен свежий клиент и узнать встроенный Git revision, выполните `deadblizz --help` (в Windows — `deadblizz.exe --help`). Версия вида `0.6.2+<hash>` также печатается первой строкой лога клиента и сервера.
 
 Пресеты выбирают overlay-порты из `cmake/vcpkg-overlays`: порт Jolt включает кроссплатформенный детерминированный режим, а ImGui собирается с Volk для совместимости Vulkan dispatch. Jolt работает синхронно в фиксированном simulation tick через single-thread job system; дополнительный физический поток по умолчанию не создаётся.
 
@@ -98,7 +129,7 @@ Windows (генератор Visual Studio):
 .\build\debug\Debug\deadblizz_server.exe --scene assets\scenes\test.dbscene --validate-only
 ```
 
-Клиент по умолчанию использует FIFO presentation mode (vsync); выберите `--present-mode fifo|mailbox|immediate`, чтобы запросить другой режим. Недоступный режим автоматически переходит на FIFO с предупреждением. В Debug validation layers включаются, если `VK_LAYER_KHRONOS_validation` доступен; `--no-validation` отключает их, а `VK_LAYER_VALIDATE_SYNC=1` запрашивает synchronization validation у слоя. `--unfocused-fps <n>` (по умолчанию 30; `0` отключает self-cap) ограничивает частоту рендера при потере фокуса/occlusion; фиксированная симуляция и polling сети продолжаются в главном цикле. Клиент ограничивает догоняние пятью тиками за кадр и сбрасывает накопленный backlog. ImGui и лог показывают frame/update, Vulkan CPU stages, network poll/prediction/reconcile, polls/s и dropped ticks. Для двух клиентов используйте `tools/perf_two_clients.sh` или `tools/perf_two_clients.ps1`; отдельные логи появятся в `perf-logs/`. Подробности и известные ограничения описаны в [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md). В **Edit** симуляция остановлена: **RMB + W/A/S/D** управляют свободной камерой, колесо меняет скорость камеры; клавиши **W/E/R** переключают translate/rotate/scale gizmo. **Play** запускает физическую симуляцию с персонажем, **Stop** восстанавливает снимок Edit-сцены; изменения Play не сохраняются. Меню поддерживает New/Open/Save/Save As/Undo/Redo.
+Клиент по умолчанию использует FIFO presentation mode (vsync); выберите `--present-mode fifo|mailbox|immediate`, чтобы запросить другой режим. Недоступный режим автоматически переходит на FIFO с предупреждением. В Debug validation layers включаются, если `VK_LAYER_KHRONOS_validation` доступен; `--no-validation` отключает их, а `VK_LAYER_VALIDATE_SYNC=1` запрашивает synchronization validation у слоя. `--unfocused-fps <n>` (по умолчанию 30; `0` отключает self-cap) ограничивает частоту рендера при потере фокуса/occlusion; фиксированная симуляция и polling сети продолжаются в главном цикле, а при пропущенном рендере используется ожидание SDL до 2 мс. Клиент ограничивает догоняние пятью тиками за кадр и сбрасывает накопленный backlog. ImGui и лог показывают frame/update, Vulkan CPU stages, network poll/prediction/reconcile, polls/s и dropped ticks. Для двух клиентов используйте `tools/perf_two_clients.sh` или `tools/perf_two_clients.ps1`; в Windows можно запустить `tools\perf_two_clients.cmd` (не требует менять ExecutionPolicy), например `tools\perf_two_clients.cmd -BuildDir build\debug-lite`. Скрипт сам найдёт исполняемые файлы, остановит сервер после закрытия обоих окон и покажет последние строки `Performance FPS`; логи появятся в `perf-logs/`. Подробности и известные ограничения описаны в [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md). В **Edit** симуляция остановлена: **RMB + W/A/S/D** управляют свободной камерой, колесо меняет скорость камеры; клавиши **W/E/R** переключают translate/rotate/scale gizmo. **Play** запускает физическую симуляцию с персонажем, **Stop** восстанавливает снимок Edit-сцены; изменения Play не сохраняются. Меню поддерживает New/Open/Save/Save As/Undo/Redo.
 
 ## Физика, ввод и детерминизм
 

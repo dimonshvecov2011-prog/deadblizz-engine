@@ -1,5 +1,6 @@
 #include "renderer/vulkan_context.hpp"
 
+#include "core/environment.hpp"
 #include "core/logger.hpp"
 
 #include <SDL3/SDL_vulkan.h>
@@ -11,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <cstring>
 #include <string_view>
 #include <vector>
@@ -100,9 +100,8 @@ VulkanContext::~VulkanContext()
 bool VulkanContext::initialize(SDL_Window* window, bool request_validation)
 {
     validation_requested_ = request_validation;
-    const char* sync_validation = std::getenv("VK_LAYER_VALIDATE_SYNC");
-    synchronization_validation_enabled_ =
-        sync_validation != nullptr && std::string_view(sync_validation) == "1";
+    const auto sync_validation = db::core::read_environment_variable("VK_LAYER_VALIDATE_SYNC");
+    synchronization_validation_enabled_ = sync_validation.has_value() && *sync_validation == "1";
     if (window == nullptr)
     {
         SPDLOG_ERROR("Cannot initialize Vulkan without an SDL window");

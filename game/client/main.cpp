@@ -1,9 +1,11 @@
 #include "application.hpp"
+#include "core/build_info.hpp"
 #include "core/logger.hpp"
 
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
+#include <iostream>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -63,11 +65,28 @@ void print_usage(const char* executable)
                 "[--present-mode fifo|mailbox|immediate] [--no-validation] [--unfocused-fps <n>]",
                 executable);
 }
+
+void print_help(const char* executable)
+{
+    std::cout
+        << "Deadblizz Engine " << db::core::BUILD_VERSION << '\n'
+        << "Usage: " << executable << " [options]\n"
+        << "Options:\n"
+        << "  --connect <host:port>          Connect to a server (IPv6: [host]:port)\n"
+        << "  --name <player>                Set the network player name (requires --connect)\n"
+        << "  --sim-latency-ms <n>           Simulated network latency in milliseconds\n"
+        << "  --sim-loss-percent <0..100>    Simulated packet loss percentage\n"
+        << "  --present-mode <mode>          fifo, mailbox, or immediate (default: fifo)\n"
+        << "  --no-validation                Disable Vulkan validation layers\n"
+        << "  --unfocused-fps <n>            Unfocused render cap, 0 disables it (default: 30)\n"
+        << "  --help, -h                     Show this help and exit\n";
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     db::core::initialize_logger();
+    SPDLOG_INFO("Deadblizz Engine version {}", db::core::BUILD_VERSION);
     std::optional<db::NetworkConnectionOptions> network;
     db::ClientRuntimeOptions runtime;
     std::string endpoint;
@@ -81,7 +100,7 @@ int main(int argc, char** argv)
         const std::string argument(argv[index]);
         if (argument == "--help" || argument == "-h")
         {
-            print_usage(argv[0]);
+            print_help(argv[0]);
             return EXIT_SUCCESS;
         }
         if (argument == "--no-validation")

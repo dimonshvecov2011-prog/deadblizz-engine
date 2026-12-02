@@ -21,6 +21,7 @@ class Window
     bool create(const char* title, int width, int height);
     void destroy() noexcept;
     bool poll_event(Event& event);
+    void process_event(const Event& event);
 
     [[nodiscard]] bool is_open() const noexcept;
     [[nodiscard]] int width() const noexcept;

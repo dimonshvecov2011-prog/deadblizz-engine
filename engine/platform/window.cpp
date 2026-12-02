@@ -61,6 +61,12 @@ bool Window::poll_event(Event& event)
         return false;
     }
 
+    process_event(event);
+    return true;
+}
+
+void Window::process_event(const Event& event)
+{
     switch (event.native.type)
     {
     case SDL_EVENT_QUIT:
@@ -76,8 +82,6 @@ bool Window::poll_event(Event& event)
     default:
         break;
     }
-
-    return true;
 }
 
 bool Window::is_open() const noexcept
